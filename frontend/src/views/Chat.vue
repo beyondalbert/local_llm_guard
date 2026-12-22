@@ -61,7 +61,25 @@
             allow-create
             default-first-option
           >
-            <el-option v-for="m in models" :key="m" :label="m" :value="m" />
+            <el-option-group
+              v-for="g in modelGroups"
+              :key="g.name"
+              :label="g.name"
+            >
+              <el-option
+                v-for="m in g.options"
+                :key="g.id + '|' + m"
+                :label="m"
+                :value="m"
+              />
+            </el-option-group>
+            <!-- 已选但不在列表中的自定义模型不丢失 -->
+            <el-option
+              v-if="params.modelName && !selectedKnownModel"
+              :key="'__custom__' + params.modelName"
+              :label="params.modelName + '（自定义）'"
+              :value="params.modelName"
+            />
           </el-select>
 
           <el-popover placement="bottom-end" :width="300" trigger="click">
@@ -130,7 +148,7 @@
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -148,7 +166,7 @@ const sidebarOpen = ref(false)
 let abortController = null
 let userScrolledUp = false
 
-const params = reactive({ apiKeyId: null, modelName: '', temperature: 0.7, maxTokens: 2048 })
+const params = reactive({ apiKeyId: null, modelName: '', temperature: 0.7, maxTokens: 2048, upstreamId: null })
 const suggestions = [
   '帮我写一段 Python 冒泡排序',
   '用一句话解释什么是大语言模型',
@@ -161,11 +179,63 @@ function renderMarkdown(text) {
   return DOMPurify.sanitize(marked.parse(text || ''))
 }
 
+/** 按上游分组的模型列表。 */
+const modelGroups = computed(() => {
+  return (models.value || [])
+    .filter(g => g.options && g.options.length)
+    .map(g => ({ id: g.upstreamId, name: g.name || `上游 #${g.upstreamId}`, options: g.options }))
+})
+
+/** 当前选中的模型是否已在分组列表中（否则为自定义）。 */
+const selectedKnownModel = computed(() => {
+  const m = params.modelName
+  if (!m) return true
+  for (const g of modelGroups.value) {
+    if (g.options.includes(m)) return true
+  }
+  return false
+})
+
+/** 选中模型对应的上游 ID（同名可能多上游，优先取当前 upstreamId；否则取首个匹配）。 */
+function upstreamIdFor(model, preferred) {
+  if (preferred != null) {
+    const g = (models.value || []).find(x => x.upstreamId === preferred && x.options?.includes(model))
+    if (g) return preferred
+  }
+  const g = (models.value || []).find(x => x.options?.includes(model))
+  return g ? g.upstreamId : null
+}
+
+watch(() => params.modelName, (m) => {
+  params.upstreamId = upstreamIdFor(m, params.upstreamId)
+})
+
 async function loadModels() {
+  // 优先用新的聚合接口，可获知模型归属的上游
+  try {
+    const r = await request.get('/api/admin/upstreams/models')
+    const upstreams = r.data?.upstreams || []
+    models.value = upstreams.map(u => ({
+      upstreamId: u.upstreamId,
+      name: u.name,
+      reachable: !!u.reachable,
+      options: u.models || []
+    }))
+    if (!params.modelName) {
+      const first = models.value.find(g => g.options.length)
+      if (first) {
+        params.modelName = first.options[0]
+        params.upstreamId = first.upstreamId
+      }
+    }
+    return
+  } catch (e) { /* 降级到旧接口 */ }
+  // 兼容旧接口
   const r = await request.get('/api/admin/chat/getModels')
-  models.value = r.data || []
-  if (models.value.length && !params.modelName) {
-    params.modelName = models.value[0]
+  const arr = r.data || []
+  models.value = [{ upstreamId: null, name: '默认', reachable: true, options: arr }]
+  if (arr.length && !params.modelName) {
+    params.modelName = arr[0]
   }
 }
 
@@ -269,7 +339,8 @@ async function send() {
         apiKeyId: params.apiKeyId,
         modelName: params.modelName,
         temperature: params.temperature,
-        maxTokens: params.maxTokens
+        maxTokens: params.maxTokens,
+        upstreamId: params.upstreamId
       })
     })
 

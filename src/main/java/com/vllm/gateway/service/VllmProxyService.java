@@ -3,6 +3,7 @@ package com.vllm.gateway.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vllm.gateway.entity.ApiKey;
+import com.vllm.gateway.entity.LlmUpstream;
 import com.vllm.gateway.entity.RequestLog;
 import com.vllm.gateway.repository.RequestLogMapper;
 import com.vllm.gateway.util.TimeUtil;
@@ -40,6 +41,9 @@ public class VllmProxyService {
     @Autowired
     private ConfigService configService;
 
+    @Autowired
+    private LlmUpstreamService upstreamService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final HttpClient httpClient = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -60,9 +64,10 @@ public class VllmProxyService {
         int promptTokens = tokenCountUtil.countMessages(body.get("messages"));
 
         try {
+            LlmUpstream upstream = routeOrThrow(model);
             validateModel(apiKey, model);
-            HttpResponse<String> response = post(configService.getUpstreamUrl() + "/chat/completions", body.toString(),
-                    upstreamAuth(servletRequest));
+            HttpResponse<String> response = post(upstreamService.baseUrl(upstream) + "/chat/completions", body.toString(),
+                    upstreamService.authHeader(upstream, upstreamAuth(servletRequest)));
             long cost = System.currentTimeMillis() - start;
 
             if (response.statusCode() != 200) {
@@ -108,9 +113,10 @@ public class VllmProxyService {
         int promptTokens = tokenCountUtil.countMessages(body.get("messages"));
 
         try {
+            LlmUpstream upstream = routeOrThrow(model);
             validateModel(apiKey, model);
-            HttpRequest request = buildPost(configService.getUpstreamUrl() + "/chat/completions", body.toString(),
-                    upstreamAuth(servletRequest));
+            HttpRequest request = buildPost(upstreamService.baseUrl(upstream) + "/chat/completions", body.toString(),
+                    upstreamService.authHeader(upstream, upstreamAuth(servletRequest)));
             HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
 
             if (response.statusCode() != 200) {
@@ -159,16 +165,26 @@ public class VllmProxyService {
 
     public ResponseEntity<String> models(HttpServletRequest servletRequest) {
         try {
-            HttpResponse<String> response = get(configService.getUpstreamUrl() + "/models",
-                    upstreamAuth(servletRequest));
-            return ResponseEntity.status(response.statusCode())
+            // 聚合所有启用上游的模型（供 /v1/models）
+            String json = objectMapper.writeValueAsString(upstreamService.aggregateModels());
+            return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(response.body());
+                    .body(json);
         } catch (Exception e) {
             return ResponseEntity.status(502)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(openAiError("upstream_error", "Failed to reach vLLM upstream: " + e.getMessage()));
+                    .body(openAiError("upstream_error", "Failed to list models: " + e.getMessage()));
         }
+    }
+
+    /** 按 model 选择上游；无匹配则抛 404。 */
+    private LlmUpstream routeOrThrow(String model) {
+        LlmUpstream upstream = upstreamService.route(model);
+        if (upstream == null) {
+            throw new GatewayException(404, "model_not_found",
+                    "No enabled upstream matches model: " + (model == null ? "" : model));
+        }
+        return upstream;
     }
 
     private void validateModel(ApiKey apiKey, String model) {

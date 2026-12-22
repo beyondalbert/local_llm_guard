@@ -56,3 +56,17 @@ CREATE TABLE IF NOT EXISTS system_config (
     config_key   TEXT PRIMARY KEY,
     config_value TEXT
 );
+
+-- 多本地大模型上游服务
+CREATE TABLE IF NOT EXISTS llm_upstream (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    name           TEXT NOT NULL,
+    base_url       TEXT NOT NULL,
+    api_key        TEXT,
+    model_patterns TEXT,
+    enabled        INTEGER DEFAULT 1,
+    sort_order     INTEGER DEFAULT 0,
+    description    TEXT,
+    create_time    TEXT,
+    update_time    TEXT
+);

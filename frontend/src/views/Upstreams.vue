@@ -1,0 +1,243 @@
+<template>
+  <div>
+    <el-card>
+      <div class="toolbar">
+        <div class="title">上游服务</div>
+        <div class="actions">
+          <el-button @click="probeAll" :loading="probing">健康检查</el-button>
+          <el-button type="primary" @click="openCreate">新增上游</el-button>
+        </div>
+      </div>
+      <div class="tip">
+        支持配置多个本地大模型服务（vLLM / Ollama / llama.cpp / LM Studio 等 OpenAI 兼容端点）。
+        请求按 <b>model 名称</b> 匹配上游的模型规则；先匹配的先路由。
+      </div>
+
+      <el-table :data="list" v-loading="loading" border stripe>
+        <el-table-column prop="id" label="ID" width="70" />
+        <el-table-column prop="sortOrder" label="排序" width="80" />
+        <el-table-column prop="name" label="名称" min-width="120" />
+        <el-table-column label="上游地址" min-width="220">
+          <template #default="{ row }">
+            <code class="mono">{{ row.baseUrl }}</code>
+          </template>
+        </el-table-column>
+        <el-table-column label="API Key" width="140">
+          <template #default="{ row }">
+            <span v-if="row.hasApiKey" class="mono">{{ row.apiKeyMask || '****' }}</span>
+            <span v-else class="muted">透传</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="模型规则" min-width="180">
+          <template #default="{ row }">{{ row.modelPatterns || '全部（*）' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag :type="row.enabled === 1 ? 'success' : 'info'">
+              {{ row.enabled === 1 ? '启用' : '停用' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="健康" width="180">
+          <template #default="{ row }">
+            <span v-if="probeMap[row.id]">
+              <el-tag v-if="probeMap[row.id].reachable" type="success" size="small">
+                在线 · {{ (probeMap[row.id].models || []).length }} 模型
+              </el-tag>
+              <el-tooltip v-else :content="probeMap[row.id].error || '不可达'" placement="top">
+                <el-tag type="danger" size="small">不可达</el-tag>
+              </el-tooltip>
+            </span>
+            <el-popover
+              v-if="probeMap[row.id] && probeMap[row.id].models && probeMap[row.id].models.length"
+              trigger="hover"
+              placement="top"
+              :width="280"
+            >
+              <div class="model-pop">
+                <div v-for="m in probeMap[row.id].models" :key="m">{{ m }}</div>
+              </div>
+              <template #reference>
+                <span class="model-toggle">详情</span>
+              </template>
+            </el-popover>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="160" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <el-dialog v-model="visible" :title="editingId ? '编辑上游' : '新增上游'" width="600px">
+      <el-form :model="form" label-width="110px">
+        <el-form-item label="名称" required>
+          <el-input v-model="form.name" placeholder="例如：本机 vLLM / Ollama" />
+        </el-form-item>
+        <el-form-item label="上游地址" required>
+          <el-input v-model="form.baseUrl" placeholder="http://127.0.0.1:8000/v1" />
+          <div class="hint">请填到 /v1 前缀（OpenAI 兼容端点），网关会自动拼 /chat/completions 与 /models。</div>
+        </el-form-item>
+        <el-form-item label="API Key">
+          <el-input
+            v-model="form.apiKey"
+            :placeholder="editingId ? '不填表示保留原值；勾选右侧可清除' : '可选，无则透传客户端 Bearer'"
+            type="password"
+            show-password
+          />
+          <div class="hint">
+            <el-checkbox v-if="editingId" v-model="form.clearApiKey">清除已保存的 API Key</el-checkbox>
+          </div>
+        </el-form-item>
+        <el-form-item label="模型规则">
+          <el-input v-model="form.modelPatterns" placeholder="逗号分隔，支持 * 通配。例如：qwen*,llama-3*" />
+          <div class="hint">
+            请求的 model 命中规则即路由到此上游；<b>留空或写 * 表示接受全部</b>。多个上游重叠时按排序号，小的先命中。
+          </div>
+        </el-form-item>
+        <el-form-item label="排序号">
+          <el-input-number v-model="form.sortOrder" :min="0" :max="9999" />
+        </el-form-item>
+        <el-form-item label="启用">
+          <el-switch v-model="form.enabled" :active-value="1" :inactive-value="0" />
+        </el-form-item>
+        <el-form-item label="描述">
+          <el-input v-model="form.description" type="textarea" :rows="2" placeholder="例如：4090 单机 / 内网 8×A100" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="visible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import request from '../api'
+
+const loading = ref(false)
+const saving = ref(false)
+const probing = ref(false)
+const list = ref([])
+const probeMap = reactive({})
+const visible = ref(false)
+const editingId = ref(null)
+const form = reactive({
+  name: '', baseUrl: '', apiKey: '', modelPatterns: '*',
+  enabled: 1, sortOrder: 0, description: '', clearApiKey: false
+})
+
+async function loadList() {
+  loading.value = true
+  try {
+    const r = await request.get('/api/admin/upstreams')
+    list.value = r.data || []
+  } finally {
+    loading.value = false
+  }
+}
+
+async function probeAll() {
+  probing.value = true
+  try {
+    const r = await request.get('/api/admin/upstreams/probe')
+    Object.keys(probeMap).forEach((k) => delete probeMap[k])
+    ;(r.data || []).forEach((p) => { probeMap[p.id] = p })
+    ElMessage.success('健康检查完成')
+  } finally {
+    probing.value = false
+  }
+}
+
+function openCreate() {
+  editingId.value = null
+  Object.assign(form, {
+    name: '', baseUrl: '', apiKey: '', modelPatterns: '*',
+    enabled: 1, sortOrder: 0, description: '', clearApiKey: false
+  })
+  visible.value = true
+}
+
+function openEdit(row) {
+  editingId.value = row.id
+  Object.assign(form, {
+    name: row.name,
+    baseUrl: row.baseUrl,
+    apiKey: '',
+    modelPatterns: row.modelPatterns || '',
+    enabled: row.enabled ?? 1,
+    sortOrder: row.sortOrder ?? 0,
+    description: row.description || '',
+    clearApiKey: false
+  })
+  visible.value = true
+}
+
+async function save() {
+  if (!form.name || !form.baseUrl) {
+    ElMessage.warning('请填写名称与上游地址')
+    return
+  }
+  saving.value = true
+  try {
+    if (editingId.value) {
+      await request.put(`/api/admin/upstreams/${editingId.value}`, {
+        name: form.name,
+        baseUrl: form.baseUrl,
+        apiKey: form.clearApiKey ? '' : form.apiKey,
+        clearApiKey: form.clearApiKey,
+        modelPatterns: form.modelPatterns,
+        enabled: form.enabled,
+        sortOrder: form.sortOrder,
+        description: form.description
+      })
+    } else {
+      await request.post('/api/admin/upstreams', {
+        name: form.name,
+        baseUrl: form.baseUrl,
+        apiKey: form.apiKey,
+        modelPatterns: form.modelPatterns,
+        enabled: form.enabled,
+        sortOrder: form.sortOrder,
+        description: form.description
+      })
+    }
+    ElMessage.success('已保存')
+    visible.value = false
+    await loadList()
+  } finally {
+    saving.value = false
+  }
+}
+
+async function remove(row) {
+  try {
+    await ElMessageBox.confirm(`确认删除上游「${row.name}」？`, '提示', { type: 'warning' })
+  } catch (e) {
+    return
+  }
+  await request.delete(`/api/admin/upstreams/${row.id}`)
+  ElMessage.success('已删除')
+  await loadList()
+}
+
+onMounted(loadList)
+</script>
+
+<style scoped>
+.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.title { font-size: 16px; font-weight: 600; }
+.actions { display: flex; gap: 8px; }
+.tip { color: #64748b; font-size: 13px; margin-bottom: 12px; line-height: 1.6; }
+.mono { font-family: Consolas, monospace; font-size: 12px; }
+.muted { color: #94a3b8; font-size: 12px; }
+.hint { color: #94a3b8; font-size: 12px; line-height: 1.4; margin-top: 4px; }
+.model-pop { max-height: 200px; overflow: auto; font-size: 12px; line-height: 1.6; }
+.model-toggle { margin-left: 6px; color: #3b82f6; font-size: 12px; cursor: pointer; }
+</style>

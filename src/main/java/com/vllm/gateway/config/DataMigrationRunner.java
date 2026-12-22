@@ -19,6 +19,15 @@ public class DataMigrationRunner implements CommandLineRunner {
     @Autowired
     private ApiKeyMapper apiKeyMapper;
 
+    @Autowired(required = false)
+    private com.vllm.gateway.service.ConfigService configService;
+
+    @Autowired(required = false)
+    private com.vllm.gateway.service.LlmUpstreamService upstreamService;
+
+    @Value("${vllm.upstream-url:}")
+    private String legacyUpstreamUrl;
+
     @Value("${spring.datasource.url}")
     private String datasourceUrl;
 
@@ -40,6 +49,25 @@ public class DataMigrationRunner implements CommandLineRunner {
             }
         } catch (Exception e) {
             log.warn("api_key 表迁移检查失败（可忽略，若 key_prefix 列已存在）: {}", e.getMessage());
+        }
+        // 首次启动：从旧版单上游配置种子一条上游（如果表为空）
+        try {
+            if (upstreamService != null) {
+                String url = null;
+                String apiKey = null;
+                try {
+                    if (configService != null) {
+                        url = configService.getUpstreamUrl();
+                        apiKey = configService.getUpstreamApiKey();
+                    }
+                } catch (Exception ignored) { }
+                if ((url == null || url.isBlank()) && legacyUpstreamUrl != null && !legacyUpstreamUrl.isBlank()) {
+                    url = legacyUpstreamUrl;
+                }
+                upstreamService.seedIfEmpty(url, apiKey);
+            }
+        } catch (Exception e) {
+            log.warn("上游种子失败（可忽略）: {}", e.getMessage());
         }
     }
 }

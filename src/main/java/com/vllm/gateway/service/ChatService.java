@@ -41,6 +41,9 @@ public class ChatService {
     private ConfigService configService;
 
     @Autowired
+    private com.vllm.gateway.service.LlmUpstreamService upstreamService;
+
+    @Autowired
     private ChatSessionMapper chatSessionMapper;
 
     @Autowired
@@ -129,12 +132,14 @@ public class ChatService {
                 JsonNode root = objectMapper.readTree(response.getBody());
                 JsonNode data = root.get("data");
                 if (data != null && data.isArray()) {
+                    java.util.LinkedHashSet<String> uniq = new java.util.LinkedHashSet<>();
                     for (JsonNode item : data) {
                         JsonNode id = item.get("id");
                         if (id != null && id.isTextual()) {
-                            models.add(id.asText());
+                            uniq.add(id.asText());
                         }
                     }
+                    models.addAll(uniq);
                 }
             }
         } catch (Exception ignored) {
@@ -145,6 +150,11 @@ public class ChatService {
 
     public SseEmitter send(Long sessionId, String content, String modelName,
                            Double temperature, Integer maxTokens, Long apiKeyId) {
+        return send(sessionId, content, modelName, temperature, maxTokens, apiKeyId, null);
+    }
+
+    public SseEmitter send(Long sessionId, String content, String modelName,
+                           Double temperature, Integer maxTokens, Long apiKeyId, Long upstreamId) {
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("消息内容不能为空");
         }
@@ -212,15 +222,31 @@ public class ChatService {
         emitter.onTimeout(() -> { });
         emitter.onError(e -> { });
         emitter.onCompletion(() -> { });
-        executor.execute(() -> doSend(emitter, session, history, finalModel, finalTemp, finalMaxTokens, finalApiKeyId));
+        final Long finalUpstreamId = upstreamId;
+        executor.execute(() -> doSend(emitter, session, history, finalModel, finalTemp, finalMaxTokens, finalApiKeyId, finalUpstreamId));
         return emitter;
     }
 
     private void doSend(SseEmitter emitter, ChatSession session, List<ChatMessage> history,
-                        String model, Double temperature, Integer maxTokens, Long apiKeyId) {
+                        String model, Double temperature, Integer maxTokens, Long apiKeyId, Long upstreamId) {
         long start = System.currentTimeMillis();
         java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean(false);
         try {
+            // 选择上游：优先用传入 upstreamId，其次按 model 路由
+            com.vllm.gateway.entity.LlmUpstream upstream;
+            if (upstreamId != null && upstreamId > 0) {
+                upstream = upstreamService.get(upstreamId);
+                if (upstream == null) {
+                    throw new IllegalArgumentException("指定的上游不存在");
+                }
+            } else {
+                upstream = upstreamService.route(model);
+                if (upstream == null) {
+                    throw new IllegalArgumentException("没有匹配的启用上游，model=" + model);
+                }
+            }
+            String upstreamUrl = upstreamService.baseUrl(upstream) + "/chat/completions";
+            String authHeader = upstreamService.authHeader(upstream, null);
             ObjectNode body = objectMapper.createObjectNode();
             body.put("model", model);
             body.put("stream", true);
@@ -238,13 +264,12 @@ public class ChatService {
             }
 
             HttpRequest.Builder chatRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(configService.getUpstreamUrl() + "/chat/completions"))
+                    .uri(URI.create(upstreamUrl))
                     .timeout(Duration.ofMinutes(10))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
-            String upstreamKey = configService.getUpstreamApiKey();
-            if (upstreamKey != null && !upstreamKey.isBlank()) {
-                chatRequest.header("Authorization", "Bearer " + upstreamKey.trim());
+            if (authHeader != null && !authHeader.isBlank()) {
+                chatRequest.header("Authorization", authHeader);
             }
             HttpRequest request = chatRequest.build();
 

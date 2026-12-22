@@ -1,0 +1,139 @@
+package com.vllm.gateway.controller;
+
+import com.vllm.gateway.entity.LlmUpstream;
+import com.vllm.gateway.service.LlmUpstreamService;
+import com.vllm.gateway.util.R;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 多上游本地大模型服务的增删改查与健康检查。
+ */
+@RestController
+@RequestMapping("/api/admin/upstreams")
+public class UpstreamController {
+
+    @Autowired
+    private LlmUpstreamService upstreamService;
+
+    @GetMapping
+    public R<List<Map<String, Object>>> list() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (LlmUpstream u : upstreamService.listAll()) {
+            out.add(mask(u));
+        }
+        return R.ok(out);
+    }
+
+    /** 各上游健康检查 + 其模型列表。 */
+    @GetMapping("/probe")
+    public R<List<Map<String, Object>>> probe() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (LlmUpstream u : upstreamService.listAll()) {
+            Map<String, Object> p = upstreamService.probe(u);
+            p.put("enabled", u.getEnabled() != null && u.getEnabled() == 1);
+            out.add(p);
+        }
+        return R.ok(out);
+    }
+
+    /** 聚合所有模型 + 归属上游（Chat 页选择器用）。 */
+    @GetMapping("/models")
+    public R<Map<String, Object>> models() {
+        return R.ok(upstreamService.aggregateModels());
+    }
+
+    @PostMapping
+    public R<Map<String, Object>> create(@RequestBody LlmUpstream body) {
+        if (invalid(body)) {
+            return R.error(400, "名称与上游地址不能为空");
+        }
+        return R.ok(mask(upstreamService.create(body)));
+    }
+
+    @PutMapping("/{id}")
+    public R<Map<String, Object>> update(@PathVariable Long id, @RequestBody UpdateBody body) {
+        LlmUpstream existing = upstreamService.get(id);
+        if (existing == null) {
+            return R.error(404, "上游不存在");
+        }
+        LlmUpstream u = body.toEntity();
+        u.setId(id);
+        if (invalid(u)) {
+            return R.error(400, "名称与上游地址不能为空");
+        }
+        // 前端不回传 api-key 明文（列表已脱敏）：未提供或为空则保留旧 key；显式 clear=true 时清除
+        if (body.clearApiKey != null && body.clearApiKey) {
+            u.setApiKey("");
+        } else if (u.getApiKey() == null || u.getApiKey().isBlank()) {
+            u.setApiKey(existing.getApiKey());
+        }
+        return R.ok(mask(upstreamService.update(u)));
+    }
+
+    @DeleteMapping("/{id}")
+    public R<Void> delete(@PathVariable Long id) {
+        upstreamService.delete(id);
+        return R.ok();
+    }
+
+    /** 接受前端传入，额外带 clearApiKey 标记以便主动清空 api-key。 */
+    public static class UpdateBody {
+        public String name;
+        public String baseUrl;
+        public String apiKey;
+        public String modelPatterns;
+        public Integer enabled;
+        public Integer sortOrder;
+        public String description;
+        public Boolean clearApiKey;
+
+        public LlmUpstream toEntity() {
+            LlmUpstream u = new LlmUpstream();
+            u.setName(name);
+            u.setBaseUrl(baseUrl);
+            u.setApiKey(apiKey);
+            u.setModelPatterns(modelPatterns);
+            u.setEnabled(enabled);
+            u.setSortOrder(sortOrder);
+            u.setDescription(description);
+            return u;
+        }
+    }
+
+    private boolean invalid(LlmUpstream u) {
+        return u == null || u.getName() == null || u.getName().isBlank()
+                || u.getBaseUrl() == null || u.getBaseUrl().isBlank();
+    }
+
+    /** 返回给前端时隐藏 api-key 明文（仅保留末 4 位提示）。 */
+    private Map<String, Object> mask(LlmUpstream u) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", u.getId());
+        m.put("name", u.getName());
+        m.put("baseUrl", u.getBaseUrl());
+        m.put("modelPatterns", u.getModelPatterns());
+        m.put("enabled", u.getEnabled());
+        m.put("sortOrder", u.getSortOrder());
+        m.put("description", u.getDescription());
+        m.put("createTime", u.getCreateTime());
+        m.put("updateTime", u.getUpdateTime());
+        String key = u.getApiKey();
+        boolean hasKey = key != null && !key.isBlank();
+        m.put("hasApiKey", hasKey);
+        m.put("apiKeyMask", hasKey ? "****" + key.substring(Math.max(0, key.length() - 4)) : "");
+        return m;
+    }
+}

@@ -78,7 +78,7 @@ public class ChatController {
             throw new IllegalArgumentException("请求参数不能为空");
         }
         return chatService.send(request.sessionId, request.content,
-                request.modelName, request.temperature, request.maxTokens, request.apiKeyId);
+                request.modelName, request.temperature, request.maxTokens, request.apiKeyId, request.upstreamId);
     }
 
     public static class SessionCreateRequest {
@@ -101,5 +101,6 @@ public class ChatController {
         public Double temperature;
         public Integer maxTokens;
         public Long apiKeyId;
+        public Long upstreamId;
     }
 }
