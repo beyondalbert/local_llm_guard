@@ -55,6 +55,45 @@ public class UpstreamController {
         return R.ok(upstreamService.aggregateModels());
     }
 
+    /**
+     * 检测上游可用模型（不保存）。传入 baseUrl，可选 apiKey；
+     * 若编辑场景下未传 apiKey 但传了 id，则复用已存上游的 key。
+     */
+    @PostMapping("/detect")
+    public R<Map<String, Object>> detect(@RequestBody DetectBody body) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("reachable", false);
+        out.put("models", new ArrayList<>());
+        if (body == null || body.baseUrl == null || body.baseUrl.isBlank()) {
+            return R.error(400, "请先填写上游地址");
+        }
+        LlmUpstream probeTarget = new LlmUpstream();
+        probeTarget.setBaseUrl(body.baseUrl.trim());
+        String key = body.apiKey;
+        if ((key == null || key.isBlank()) && body.id != null && body.id > 0) {
+            LlmUpstream stored = upstreamService.get(body.id);
+            if (stored != null) key = stored.getApiKey();
+        }
+        probeTarget.setApiKey(key);
+        com.fasterxml.jackson.databind.JsonNode data = upstreamService.fetchModels(probeTarget);
+        List<String> modelIds = new ArrayList<>();
+        if (data != null && data.has("data")) {
+            for (com.fasterxml.jackson.databind.JsonNode n : data.get("data")) {
+                String id = n.path("id").asText(null);
+                if (id != null) modelIds.add(id);
+            }
+        }
+        out.put("reachable", data != null);
+        out.put("models", modelIds);
+        return R.ok(out);
+    }
+
+    public static class DetectBody {
+        public String baseUrl;
+        public String apiKey;
+        public Long id;
+    }
+
     @PostMapping
     public R<Map<String, Object>> create(@RequestBody LlmUpstream body) {
         if (invalid(body)) {

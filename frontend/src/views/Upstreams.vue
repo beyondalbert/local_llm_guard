@@ -103,9 +103,32 @@
           </div>
         </el-form-item>
         <el-form-item label="模型规则">
-          <el-input v-model="form.modelPatterns" placeholder="逗号分隔，支持 * 通配。例如：qwen*,llama-3*" />
+          <el-input v-model="form.modelPatterns" placeholder="逗号分隔，支持 * 通配。例如：qwen*,llama-3*">
+            <template #append>
+              <el-button :loading="detecting" @click="detectModels">检测可用模型</el-button>
+            </template>
+          </el-input>
           <div class="hint">
             请求的 model 命中规则即路由到此上游；<b>留空或写 * 表示接受全部</b>。多个上游重叠时按排序号，小的先命中。
+          </div>
+          <div class="detected" v-if="detectedModels.length">
+            <div class="detected-head">
+              <span class="detected-count">检测到 {{ detectedModels.length }} 个可用模型，点击加入规则</span>
+              <span class="detected-actions">
+                <el-link type="primary" :underline="false" @click="addAllModels">全选</el-link>
+                <el-link :underline="false" @click="clearPatterns">清空</el-link>
+              </span>
+            </div>
+            <div class="model-tags">
+              <el-tag
+                v-for="m in detectedModels"
+                :key="m"
+                size="small"
+                class="model-tag"
+                :class="{ 'is-added': patternList.includes(m) }"
+                @click="toggleModel(m)"
+              >{{ m }}</el-tag>
+            </div>
           </div>
         </el-form-item>
         <el-form-item label="排序号">
@@ -184,7 +207,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '../api'
 
@@ -195,7 +218,62 @@ const list = ref([])
 const probeMap = reactive({})
 const visible = ref(false)
 const editingId = ref(null)
+const detecting = ref(false)
+const detectedModels = ref([])
 const form = reactive(emptyForm())
+
+// 当前模型规则（拆成数组，用于高亮已加入的 tag）
+const patternList = computed(() => (form.modelPatterns || '').split(',').map(s => s.trim()).filter(Boolean))
+
+async function detectModels() {
+  if (!form.baseUrl) {
+    ElMessage.warning('请先填写上游地址')
+    return
+  }
+  detecting.value = true
+  try {
+    const r = await request.post('/api/admin/upstreams/detect', {
+      baseUrl: form.baseUrl,
+      apiKey: form.apiKey || '',
+      id: editingId.value
+    })
+    const data = r.data || {}
+    detectedModels.value = data.models || []
+    if (!data.reachable) {
+      ElMessage.warning('无法连接上游，请检查地址与 Key')
+      return
+    }
+    if (!detectedModels.value.length) {
+      ElMessage.warning('上游可连但未返回模型列表')
+      return
+    }
+    // 自动填入模型规则
+    form.modelPatterns = detectedModels.value.join(',')
+    ElMessage.success(`检测到 ${detectedModels.value.length} 个模型，已自动填入`)
+  } finally {
+    detecting.value = false
+  }
+}
+
+function toggleModel(m) {
+  const arr = patternList.value.slice()
+  const i = arr.indexOf(m)
+  if (i >= 0) arr.splice(i, 1)
+  else arr.push(m)
+  form.modelPatterns = arr.join(',')
+}
+
+function addAllModels() {
+  const arr = patternList.value.slice()
+  for (const m of detectedModels.value) {
+    if (!arr.includes(m)) arr.push(m)
+  }
+  form.modelPatterns = arr.join(',')
+}
+
+function clearPatterns() {
+  form.modelPatterns = ''
+}
 
 function emptyForm() {
   return {
@@ -244,12 +322,14 @@ async function probeAll() {
 
 function openCreate() {
   editingId.value = null
+  detectedModels.value = []
   Object.assign(form, emptyForm())
   visible.value = true
 }
 
 function openEdit(row) {
   editingId.value = row.id
+  detectedModels.value = []
   Object.assign(form, {
     name: row.name,
     baseUrl: row.baseUrl,
@@ -336,4 +416,12 @@ onMounted(loadList)
 .model-toggle { margin-left: 6px; color: #3b82f6; font-size: 12px; cursor: pointer; }
 .divider-label { color: #475569; font-size: 13px; font-weight: 600; }
 .price-cell { font-size: 12px; color: #334155; white-space: nowrap; }
+.detected { margin-top: 8px; padding: 8px 10px; background: #f8fafc; border-radius: 6px; }
+.detected-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 12px; }
+.detected-count { color: #10b981; font-weight: 500; }
+.detected-actions { display: flex; gap: 10px; font-size: 12px; }
+.model-tags { display: flex; flex-wrap: wrap; gap: 6px; max-height: 140px; overflow: auto; }
+.model-tag { cursor: pointer; transition: transform .08s; }
+.model-tag:hover { transform: translateY(-1px); }
+.model-tag.is-added { background: #ecfdf5; border-color: #10b981; color: #065f46; }
 </style>

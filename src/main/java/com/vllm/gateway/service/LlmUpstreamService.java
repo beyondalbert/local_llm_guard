@@ -237,13 +237,16 @@ public class LlmUpstreamService {
     /** 单个上游的模型列表（调用其 /models）。失败返回 null。 */
     public JsonNode fetchModels(LlmUpstream u) {
         try {
-            HttpRequest req = HttpRequest.newBuilder()
+            HttpRequest.Builder b = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl(u) + "/models"))
                     .timeout(Duration.ofSeconds(8))
                     .header("Accept", "application/json")
-                    .GET()
-                    .build();
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                    .GET();
+            String auth = authHeader(u, null);
+            if (auth != null && !auth.isBlank()) {
+                b.header("Authorization", auth);
+            }
+            HttpResponse<String> resp = httpClient.send(b.build(), HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() == 200) {
                 return objectMapper.readTree(resp.body());
             }
