@@ -32,6 +32,15 @@ if exist "%ROOT%frontend" (
 
 echo.
 echo [2/3] Maven 打包（跳过测试）...
+rem 先停止正在运行的服务：运行中的 java 进程会锁定 target\vllm-gateway.jar，
+rem 导致 mvn clean 无法删除。若 start.bat 存在则调用其 stop。
+if exist "%ROOT%start.bat" (
+    echo   停止可能正在运行的服务，释放 jar 文件锁...
+    call "%ROOT%start.bat" stop >nul 2>&1
+    rem 兜底：直接结束命令行含 vllm-gateway.jar 的 java 进程
+    powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"name='java.exe'\" | Where-Object { $_.CommandLine -match 'vllm-gateway' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+    ping -n 3 127.0.0.1 >nul 2>&1
+)
 call mvn clean package -DskipTests || goto :fail
 
 echo.
