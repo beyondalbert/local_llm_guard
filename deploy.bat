@@ -155,33 +155,65 @@ if not "!DEPLOY_SSH_PORT!"=="" set "SSH_PORT=!DEPLOY_SSH_PORT!"
 set "SSH_KEY="
 if not "!DEPLOY_SSH_KEY!"=="" set "SSH_KEY=!DEPLOY_SSH_KEY:\=/!"
 
-echo.
-echo [远程] 上传部署文件到 !SSH_USER!@!SSH_HOST!:!REMOTE_PATH! ...
-call :do_scp "%STAGE%\vllm-gateway.jar" "!REMOTE_PATH!/vllm-gateway.jar" || goto :fail
-call :do_scp "%STAGE%\start.sh" "!REMOTE_PATH!/start.sh" || goto :fail
-call :do_scp "%STAGE%\README.txt" "!REMOTE_PATH!/README.txt" || goto :fail
-
-rem ---------- 组装远程环境变量 ----------
+rem ---------- 组装远程重启命令 ----------
 set "REMOTE_ENV="
 if not "!DEPLOY_SERVER_PORT!"=="" set "REMOTE_ENV=SERVER_PORT='!DEPLOY_SERVER_PORT!'"
 if not "!DEPLOY_UPSTREAM_URL!"=="" (
     if defined REMOTE_ENV set "REMOTE_ENV=!REMOTE_ENV! "
     set "REMOTE_ENV=!REMOTE_ENV!VLLM_UPSTREAM_URL='!DEPLOY_UPSTREAM_URL!'"
 )
-
-set "RESTART_CMD=cd '!REMOTE_PATH!' && chmod +x start.sh"
+set "RUN_RESTART=cd '!REMOTE_PATH!' && chmod +x start.sh"
 if defined REMOTE_ENV (
-    set "RESTART_CMD=!RESTART_CMD! && !REMOTE_ENV! ./start.sh restart"
+    set "RUN_RESTART=!RUN_RESTART! && !REMOTE_ENV! ./start.sh restart"
 ) else (
-    set "RESTART_CMD=!RESTART_CMD! && ./start.sh restart"
+    set "RUN_RESTART=!RUN_RESTART! && ./start.sh restart"
 )
 
-echo [远程] 重启服务...
-call :do_ssh "!RESTART_CMD!" || goto :fail
+rem ---------- 优先：打包成单个 tar.gz，通过一条 SSH 连接完成“上传+重启”（只需一次密码） ----------
+set "ARCHIVE=%TEMP%\llm_guard_deploy.tar.gz"
+del "!ARCHIVE!" >nul 2>&1
+where tar >nul 2>&1
+if errorlevel 1 (
+    set "USE_TAR=0"
+) else (
+    tar -czf "!ARCHIVE!" -C "%STAGE%" vllm-gateway.jar start.sh README.txt
+    if errorlevel 1 ( set "USE_TAR=0" ) else ( set "USE_TAR=1" )
+)
 
+if "!USE_TAR!"=="1" (
+    echo.
+    echo [远程] 打包上传并重启（单连接，仅需一次认证）: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!
+    set "SSH_ONESHOT=mkdir -p '!REMOTE_PATH!' && cat > '!REMOTE_PATH!/.llm_guard_deploy.tgz' && tar -xzf '!REMOTE_PATH!/.llm_guard_deploy.tgz' -C '!REMOTE_PATH!' && rm -f '!REMOTE_PATH!/.llm_guard_deploy.tgz' && !RUN_RESTART!"
+    call :do_ssh_stdin "!ARCHIVE!" "!SSH_ONESHOT!"
+    set "SCP_RC=!errorlevel!"
+    del "!ARCHIVE!" >nul 2>&1
+    if not "!SCP_RC!"=="0" goto :fail
+    goto :remote_done
+)
+
+rem ---------- 回退：无 tar 可用，逐个 scp 上传 + 单独 ssh 重启（会多次输入密码） ----------
+echo.
+echo [远程] 上传部署文件到 !SSH_USER!@!SSH_HOST!:!REMOTE_PATH! ...
+call :do_scp "%STAGE%\vllm-gateway.jar" "!REMOTE_PATH!/vllm-gateway.jar" || goto :fail
+call :do_scp "%STAGE%\start.sh" "!REMOTE_PATH!/start.sh" || goto :fail
+call :do_scp "%STAGE%\README.txt" "!REMOTE_PATH!/README.txt" || goto :fail
+
+echo [远程] 重启服务...
+call :do_ssh "!RUN_RESTART!" || goto :fail
+
+:remote_done
 echo.
 echo [完成] 远程部署成功: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!
 exit /b 0
+
+rem ---------- 子程序：单条 ssh 会话，本地文件从 stdin 送入远端（一次认证） ----------
+:do_ssh_stdin
+if defined SSH_KEY (
+    ssh -i "!SSH_KEY!" -p "!SSH_PORT!" -T "!SSH_USER!@!SSH_HOST!" "%~2" < "%~1"
+) else (
+    ssh -p "!SSH_PORT!" -T "!SSH_USER!@!SSH_HOST!" "%~2" < "%~1"
+)
+exit /b %errorlevel%
 
 rem ---------- 子程序：scp 上传 ----------
 :do_scp
