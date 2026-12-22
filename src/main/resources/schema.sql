@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS request_log (
     cost_ms           INTEGER,
     status            INTEGER,
     error_msg         TEXT,
-    request_time      TEXT
+    request_time      TEXT,
+    upstream_id       INTEGER,
+    cost              REAL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS chat_session (
@@ -59,14 +61,22 @@ CREATE TABLE IF NOT EXISTS system_config (
 
 -- 多本地大模型上游服务
 CREATE TABLE IF NOT EXISTS llm_upstream (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    name           TEXT NOT NULL,
-    base_url       TEXT NOT NULL,
-    api_key        TEXT,
-    model_patterns TEXT,
-    enabled        INTEGER DEFAULT 1,
-    sort_order     INTEGER DEFAULT 0,
-    description    TEXT,
-    create_time    TEXT,
-    update_time    TEXT
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    name               TEXT NOT NULL,
+    base_url           TEXT NOT NULL,
+    api_key            TEXT,
+    model_patterns     TEXT,
+    enabled            INTEGER DEFAULT 1,
+    sort_order         INTEGER DEFAULT 0,
+    description        TEXT,
+    temperature        REAL,
+    top_p              REAL,
+    max_tokens         INTEGER,
+    presence_penalty   REAL,
+    frequency_penalty  REAL,
+    input_price_per_m  REAL,
+    output_price_per_m REAL,
+    currency           TEXT,
+    create_time        TEXT,
+    update_time        TEXT
 );

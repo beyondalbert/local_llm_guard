@@ -19,6 +19,9 @@ public class DataMigrationRunner implements CommandLineRunner {
     @Autowired
     private ApiKeyMapper apiKeyMapper;
 
+    @Autowired
+    private com.vllm.gateway.repository.ColumnMigrationMapper columnMigrationMapper;
+
     @Autowired(required = false)
     private com.vllm.gateway.service.ConfigService configService;
 
@@ -50,6 +53,8 @@ public class DataMigrationRunner implements CommandLineRunner {
         } catch (Exception e) {
             log.warn("api_key 表迁移检查失败（可忽略，若 key_prefix 列已存在）: {}", e.getMessage());
         }
+        // 为已存在的表补齐新增列（多上游参数/价格 + 请求日志 upstream_id/cost）
+        ensureColumns();
         // 首次启动：从旧版单上游配置种子一条上游（如果表为空）
         try {
             if (upstreamService != null) {
@@ -64,10 +69,44 @@ public class DataMigrationRunner implements CommandLineRunner {
                 if ((url == null || url.isBlank()) && legacyUpstreamUrl != null && !legacyUpstreamUrl.isBlank()) {
                     url = legacyUpstreamUrl;
                 }
-                upstreamService.seedIfEmpty(url, apiKey);
+                upstreamService.seedIfEmpty(url, apiKey, configService);
             }
         } catch (Exception e) {
             log.warn("上游种子失败（可忽略）: {}", e.getMessage());
+        }
+    }
+
+    /** 逐列检查并补列，失败仅告警不影响启动。 */
+    private void ensureColumns() {
+        // llm_upstream：采样参数 + 独立价格
+        ensureColumn("llm_upstream", "temperature", "REAL");
+        ensureColumn("llm_upstream", "top_p", "REAL");
+        ensureColumn("llm_upstream", "max_tokens", "INTEGER");
+        ensureColumn("llm_upstream", "presence_penalty", "REAL");
+        ensureColumn("llm_upstream", "frequency_penalty", "REAL");
+        ensureColumn("llm_upstream", "input_price_per_m", "REAL");
+        ensureColumn("llm_upstream", "output_price_per_m", "REAL");
+        ensureColumn("llm_upstream", "currency", "TEXT");
+        // request_log：上游归属 + 单次成本
+        ensureColumn("request_log", "upstream_id", "INTEGER");
+        ensureColumn("request_log", "cost", "REAL");
+    }
+
+    private void ensureColumn(String table, String column, String definition) {
+        try {
+            if (columnMigrationMapper.tableExists(table) == null
+                    || columnMigrationMapper.tableExists(table) == 0) {
+                return; // 表不存在（将由 schema.sql 创建）
+            }
+            List<Map<String, Object>> cols = columnMigrationMapper.tableInfo(table);
+            boolean has = cols.stream()
+                    .anyMatch(c -> column.equalsIgnoreCase(String.valueOf(c.get("name"))));
+            if (!has) {
+                columnMigrationMapper.addColumn(table, column, definition);
+                log.info("已为 {} 表补充 {} 列", table, column);
+            }
+        } catch (Exception e) {
+            log.warn("{} 表补列 {} 失败（可忽略，若列已存在）: {}", table, column, e.getMessage());
         }
     }
 }

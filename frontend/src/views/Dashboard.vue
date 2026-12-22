@@ -54,6 +54,19 @@
     </el-row>
 
     <el-card class="detail-card">
+      <div class="chart-title">各上游服务使用统计</div>
+      <el-table :data="upstreamUsage" v-loading="keyLoading" border stripe size="small">
+        <el-table-column prop="name" label="上游" min-width="160" />
+        <el-table-column prop="requests" label="请求数" width="100" align="right" />
+        <el-table-column prop="failed" label="失败" width="90" align="right" />
+        <el-table-column prop="totalTokens" label="总 Tokens" width="120" align="right" />
+        <el-table-column label="成本(元)" width="120" align="right">
+          <template #default="{ row }">{{ formatMoney(row.totalCost) }}</template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <el-card class="detail-card">
       <div class="chart-title">API Key 使用明细</div>
       <el-table :data="keyUsage" v-loading="keyLoading" border stripe size="small">
         <el-table-column label="API Key" min-width="200">
@@ -112,6 +125,15 @@
         </el-table-column>
         <el-table-column prop="promptTokens" label="Prompt Tokens" width="130" />
         <el-table-column prop="completionTokens" label="Completion Tokens" width="160" />
+        <el-table-column label="成本(元)" width="110" align="right">
+          <template #default="{ row }">{{ formatMoney(row.cost) }}</template>
+        </el-table-column>
+        <el-table-column label="上游" min-width="140">
+          <template #default="{ row }">
+            <el-tag v-if="row.upstreamName && row.upstreamName !== '未分配'" size="small" effect="plain">{{ row.upstreamName }}</el-tag>
+            <span v-else class="no-key">未分配</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="requestIp" label="IP" width="130" />
         <el-table-column prop="costMs" label="耗时(ms)" width="100" />
         <el-table-column label="状态" width="80">
@@ -164,6 +186,7 @@ const records = ref([])
 const total = ref(0)
 const detailLoading = ref(false)
 const keyUsage = ref([])
+const upstreamUsage = ref([])
 const keyLoading = ref(false)
 const dailyKeys = ref([])
 const dailyDays = ref(7)
@@ -185,6 +208,7 @@ async function loadDashboard() {
     inputPrice = d.inputPricePerM ?? 0
     outputPrice = d.outputPricePerM ?? 0
     keyUsage.value = d.keyUsage || []
+    upstreamUsage.value = d.upstreamUsage || []
     renderModel(d.modelDistribution || [])
     renderKey(keyUsage.value)
   } finally {

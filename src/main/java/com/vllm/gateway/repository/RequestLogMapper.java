@@ -21,6 +21,29 @@ public interface RequestLogMapper extends BaseMapper<RequestLog> {
     @Select("SELECT IFNULL(SUM(completion_tokens),0) FROM request_log")
     Long sumCompletionTokens();
 
+    /** 总成本（元）：优先用存储的 cost（包含上游专属价格），旧行 NULL 则回退全局价。 */
+    @Select("SELECT IFNULL(SUM(CASE WHEN cost IS NOT NULL THEN cost " +
+            "ELSE prompt_tokens * #{inputPrice} + completion_tokens * #{outputPrice} END), 0) FROM request_log")
+    Double sumCost(@Param("inputPrice") double inputPrice, @Param("outputPrice") double outputPrice);
+
+    /** 指定时间段内的总成本（元）。 */
+    @Select("SELECT IFNULL(SUM(CASE WHEN cost IS NOT NULL THEN cost " +
+            "ELSE prompt_tokens * #{inputPrice} + completion_tokens * #{outputPrice} END), 0) FROM request_log " +
+            "WHERE request_time >= #{start} AND request_time < #{end}")
+    Double sumCostBetween(@Param("start") String start, @Param("end") String end,
+                          @Param("inputPrice") double inputPrice, @Param("outputPrice") double outputPrice);
+
+    /** 按上游分组的请求数/失败数/token/成本（仅统计启用中的上游）。 */
+    @Select("SELECT r.upstream_id AS upstreamId, IFNULL(u.name, '未分配') AS name, " +
+            "COUNT(*) AS requests, " +
+            "SUM(CASE WHEN r.status != 1 THEN 1 ELSE 0 END) AS failed, " +
+            "IFNULL(SUM(r.prompt_tokens + r.completion_tokens),0) AS totalTokens, " +
+            "IFNULL(SUM(CASE WHEN r.cost IS NOT NULL THEN r.cost " +
+            "                ELSE r.prompt_tokens * #{inputPrice} + r.completion_tokens * #{outputPrice} END),0) AS totalCost " +
+            "FROM request_log r LEFT JOIN llm_upstream u ON r.upstream_id = u.id " +
+            "GROUP BY r.upstream_id, u.name ORDER BY requests DESC")
+    List<Map<String, Object>> usageByUpstream(@Param("inputPrice") double inputPrice, @Param("outputPrice") double outputPrice);
+
     @Select("SELECT IFNULL(SUM(prompt_tokens),0) FROM request_log " +
             "WHERE request_time >= #{start} AND request_time < #{end}")
     Long sumPromptTokensBetween(@Param("start") String start, @Param("end") String end);
@@ -51,7 +74,7 @@ public interface RequestLogMapper extends BaseMapper<RequestLog> {
             "IFNULL(SUM(prompt_tokens),0) AS promptTokens, " +
             "IFNULL(SUM(completion_tokens),0) AS completionTokens, " +
             "IFNULL(SUM(prompt_tokens + completion_tokens),0) AS totalTokens, " +
-            "IFNULL(SUM(prompt_tokens * #{inputPrice} + completion_tokens * #{outputPrice}),0) AS totalCost " +
+            "IFNULL(SUM(CASE WHEN cost IS NOT NULL THEN cost ELSE prompt_tokens * #{inputPrice} + completion_tokens * #{outputPrice} END),0) AS totalCost " +
             "FROM request_log WHERE request_time &gt;= #{start} " +
             "<if test='keys != null and keys.size() > 0'>" +
             " AND api_key_id IN " +
@@ -69,7 +92,7 @@ public interface RequestLogMapper extends BaseMapper<RequestLog> {
             "IFNULL(SUM(r.prompt_tokens),0) AS promptTokens, " +
             "IFNULL(SUM(r.completion_tokens),0) AS completionTokens, " +
             "IFNULL(SUM(r.prompt_tokens + r.completion_tokens),0) AS totalTokens, " +
-            "IFNULL(SUM(r.prompt_tokens * #{inputPrice} + r.completion_tokens * #{outputPrice}),0) AS totalCost, " +
+            "IFNULL(SUM(CASE WHEN r.cost IS NOT NULL THEN r.cost ELSE r.prompt_tokens * #{inputPrice} + r.completion_tokens * #{outputPrice} END),0) AS totalCost, " +
             "MAX(r.request_time) AS lastRequestTime " +
             "FROM request_log r LEFT JOIN api_key a ON r.api_key_id = a.id " +
             "GROUP BY r.api_key_id, a.remark, a.key_prefix " +

@@ -262,6 +262,8 @@ public class ChatService {
             if (maxTokens != null) {
                 body.put("max_tokens", maxTokens);
             }
+            // 未由会话/前端显式指定的其余采样参数，用上游默认补齐
+            upstreamService.applyParamDefaults(upstream, body);
 
             HttpRequest.Builder chatRequest = HttpRequest.newBuilder()
                     .uri(URI.create(upstreamUrl))
@@ -276,7 +278,7 @@ public class ChatService {
             HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
             if (response.statusCode() != 200) {
                 String errorBody = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
-                saveLog(session, apiKeyId, model, history, 0, 0, start, 0, errorBody);
+                saveLog(session, apiKeyId, model, history, 0, 0, start, 0, errorBody, upstream);
                 safeSend(emitter, SseEmitter.event().data(sseError(errorBody)), done);
                 safeComplete(emitter, done);
                 return;
@@ -334,12 +336,12 @@ public class ChatService {
                 touch.setUpdateTime(TimeUtil.now());
                 chatSessionMapper.updateById(touch);
 
-                saveLog(session, apiKeyId, model, history, assistantMessage.getCompletionTokens(), 0, start, 1, null);
+                saveLog(session, apiKeyId, model, history, assistantMessage.getCompletionTokens(), 0, start, 1, null, upstream);
             }
             safeSend(emitter, SseEmitter.event().data("[DONE]"), done);
             safeComplete(emitter, done);
         } catch (Exception e) {
-            saveLog(session, apiKeyId, model, history, 0, 0, start, 0, e.getMessage());
+            saveLog(session, apiKeyId, model, history, 0, 0, start, 0, e.getMessage(), null);
             // 只在连接仍然有效时才推送错误并结束，否则直接忽略
             boolean sent = safeSend(emitter, SseEmitter.event().data(sseError("vLLM 上游请求失败: " + e.getMessage())), done);
             if (sent) {
@@ -379,14 +381,18 @@ public class ChatService {
 
 
     private void saveLog(ChatSession session, Long apiKeyId, String model, List<ChatMessage> history,
-                         int completionTokens, int unused, long start, int status, String errorMsg) {
+                         int completionTokens, int unused, long start, int status, String errorMsg,
+                         com.vllm.gateway.entity.LlmUpstream upstream) {
         RequestLog log = new RequestLog();
         log.setApiKeyId(apiKeyId);
         log.setModel(model);
+        log.setUpstreamId(upstream == null ? null : upstream.getId());
         int promptTokens = history == null ? 0
                 : history.stream().mapToInt(m -> m.getPromptTokens() == null ? 0 : m.getPromptTokens()).sum();
         log.setPromptTokens(promptTokens);
         log.setCompletionTokens(completionTokens);
+        double c = status == 1 ? upstreamService.costOf(upstream, promptTokens, completionTokens, configService) : 0.0;
+        log.setCost(Math.round(c * 1_000_000.0) / 1_000_000.0);
         log.setRequestIp("127.0.0.1");
         log.setCostMs(System.currentTimeMillis() - start);
         log.setStatus(status);

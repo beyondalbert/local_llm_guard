@@ -98,6 +98,14 @@ public class UpstreamController {
         public Integer enabled;
         public Integer sortOrder;
         public String description;
+        public Double temperature;
+        public Double topP;
+        public Integer maxTokens;
+        public Double presencePenalty;
+        public Double frequencyPenalty;
+        public Double inputPricePerM;
+        public Double outputPricePerM;
+        public String currency;
         public Boolean clearApiKey;
 
         public LlmUpstream toEntity() {
@@ -109,6 +117,14 @@ public class UpstreamController {
             u.setEnabled(enabled);
             u.setSortOrder(sortOrder);
             u.setDescription(description);
+            u.setTemperature(temperature);
+            u.setTopP(topP);
+            u.setMaxTokens(maxTokens);
+            u.setPresencePenalty(presencePenalty);
+            u.setFrequencyPenalty(frequencyPenalty);
+            u.setInputPricePerM(inputPricePerM);
+            u.setOutputPricePerM(outputPricePerM);
+            u.setCurrency(currency);
             return u;
         }
     }
@@ -128,6 +144,14 @@ public class UpstreamController {
         m.put("enabled", u.getEnabled());
         m.put("sortOrder", u.getSortOrder());
         m.put("description", u.getDescription());
+        m.put("temperature", u.getTemperature());
+        m.put("topP", u.getTopP());
+        m.put("maxTokens", u.getMaxTokens());
+        m.put("presencePenalty", u.getPresencePenalty());
+        m.put("frequencyPenalty", u.getFrequencyPenalty());
+        m.put("inputPricePerM", u.getInputPricePerM());
+        m.put("outputPricePerM", u.getOutputPricePerM());
+        m.put("currency", u.getCurrency());
         m.put("createTime", u.getCreateTime());
         m.put("updateTime", u.getUpdateTime());
         String key = u.getApiKey();

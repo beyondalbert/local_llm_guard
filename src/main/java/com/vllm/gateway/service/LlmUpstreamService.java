@@ -96,6 +96,35 @@ public class LlmUpstreamService {
         return p == pattern.length();
     }
 
+    /**
+     * 将上游的默认采样参数合并进请求体：仅当客户端未提供对应字段时才填。
+     * 客户端显式传值优先，保证 OpenAI 兼容语义不变。
+     */
+    public void applyParamDefaults(LlmUpstream u, com.fasterxml.jackson.databind.node.ObjectNode body) {
+        if (u == null || body == null) return;
+        putIfMissing(body, "temperature", u.getTemperature());
+        putIfMissing(body, "top_p", u.getTopP());
+        putIfMissing(body, "presence_penalty", u.getPresencePenalty());
+        putIfMissing(body, "frequency_penalty", u.getFrequencyPenalty());
+        if (u.getMaxTokens() != null && !body.has("max_tokens")) {
+            body.put("max_tokens", u.getMaxTokens());
+        }
+    }
+
+    private void putIfMissing(com.fasterxml.jackson.databind.node.ObjectNode body, String key, Double value) {
+        if (value != null && !body.has(key)) body.put(key, value);
+    }
+
+    /** 计算一次请求成本（元）：优先上游价，未配置回退全局。 */
+    public double costOf(LlmUpstream u, long prompt, long completion,
+                         com.vllm.gateway.service.ConfigService config) {
+        double in = (u != null && u.getInputPricePerM() != null) ? u.getInputPricePerM()
+                : (config != null ? config.getInputPricePerM() : 0.0);
+        double out = (u != null && u.getOutputPricePerM() != null) ? u.getOutputPricePerM()
+                : (config != null ? config.getOutputPricePerM() : 0.0);
+        return prompt / 1_000_000.0 * in + completion / 1_000_000.0 * out;
+    }
+
     /** 上游的完整 base（去掉尾 /）。 */
     public String baseUrl(LlmUpstream u) {
         String b = u.getBaseUrl() == null ? "" : u.getBaseUrl().trim();
@@ -168,6 +197,11 @@ public class LlmUpstreamService {
 
     /** 种子：若表为空，从旧单上游配置创建一条。 */
     public void seedIfEmpty(String url, String apiKey) {
+        seedIfEmpty(url, apiKey, null);
+    }
+
+    /** 种子（包含旧的 globalConfig）。 */
+    public void seedIfEmpty(String url, String apiKey, com.vllm.gateway.service.ConfigService globalConfig) {
         try {
             if (mapper.selectCount(null) > 0) return;
             if (url == null || url.isBlank()) return;
@@ -179,6 +213,19 @@ public class LlmUpstreamService {
             u.setEnabled(1);
             u.setSortOrder(0);
             u.setDescription("由旧版单上游配置自动迁移");
+            // 将旧全局默认参数与价格拷贝过来（保持旧行为）
+            if (globalConfig != null) {
+                try {
+                    u.setTemperature(globalConfig.getTemperature());
+                    u.setTopP(globalConfig.getTopP());
+                    u.setMaxTokens(globalConfig.getMaxTokens());
+                    u.setPresencePenalty(globalConfig.getPresencePenalty());
+                    u.setFrequencyPenalty(globalConfig.getFrequencyPenalty());
+                    u.setInputPricePerM(globalConfig.getInputPricePerM());
+                    u.setOutputPricePerM(globalConfig.getOutputPricePerM());
+                    u.setCurrency("CNY");
+                } catch (Exception ignored) { }
+            }
             u.setCreateTime(TimeUtil.now());
             u.setUpdateTime(TimeUtil.now());
             mapper.insert(u);

@@ -19,4 +19,6 @@ public class RequestLog {
     private Integer status;
     private String errorMsg;
     private String requestTime;
+    private Long upstreamId;
+    private Double cost;
 }

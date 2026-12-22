@@ -2,6 +2,7 @@ package com.vllm.gateway.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.vllm.gateway.entity.ApiKey;
 import com.vllm.gateway.entity.LlmUpstream;
 import com.vllm.gateway.entity.RequestLog;
@@ -62,16 +63,18 @@ public class VllmProxyService {
         String ip = clientIp(servletRequest);
         String model = body.path("model").asText(null);
         int promptTokens = tokenCountUtil.countMessages(body.get("messages"));
+        LlmUpstream upstream = null;
 
         try {
-            LlmUpstream upstream = routeOrThrow(model);
+            upstream = routeOrThrow(model);
             validateModel(apiKey, model);
-            HttpResponse<String> response = post(upstreamService.baseUrl(upstream) + "/chat/completions", body.toString(),
+            ObjectNode outbound = mergeUpstreamParams(body, upstream);
+            HttpResponse<String> response = post(upstreamService.baseUrl(upstream) + "/chat/completions", outbound.toString(),
                     upstreamService.authHeader(upstream, upstreamAuth(servletRequest)));
             long cost = System.currentTimeMillis() - start;
 
             if (response.statusCode() != 200) {
-                saveLog(apiKey, model, promptTokens, 0, ip, cost, 0, response.body());
+                saveLog(apiKey, upstream, model, promptTokens, 0, ip, cost, 0, response.body());
                 return ResponseEntity.status(response.statusCode())
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(response.body());
@@ -79,23 +82,30 @@ public class VllmProxyService {
 
             JsonNode responseJson = objectMapper.readTree(response.body());
             int completionTokens = countCompletion(responseJson);
-            saveLog(apiKey, model, promptTokens, completionTokens, ip, cost, 1, null);
+            saveLog(apiKey, upstream, model, promptTokens, completionTokens, ip, cost, 1, null);
             return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(response.body());
         } catch (GatewayException e) {
             long cost = System.currentTimeMillis() - start;
-            saveLog(apiKey, model, promptTokens, 0, ip, cost, 0, e.getMessage());
+            saveLog(apiKey, upstream, model, promptTokens, 0, ip, cost, 0, e.getMessage());
             return ResponseEntity.status(e.status)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(openAiError(e.code, e.getMessage()));
         } catch (Exception e) {
             long cost = System.currentTimeMillis() - start;
-            saveLog(apiKey, model, promptTokens, 0, ip, cost, 0, e.getMessage());
+            saveLog(apiKey, upstream, model, promptTokens, 0, ip, cost, 0, e.getMessage());
             return ResponseEntity.status(502)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(openAiError("upstream_error", "Failed to reach vLLM upstream: " + e.getMessage()));
         }
+    }
+
+    /** 复制请求体并填入上游默认参数（客户端显式传值优先）。 */
+    private ObjectNode mergeUpstreamParams(JsonNode body, LlmUpstream upstream) {
+        ObjectNode copy = body instanceof ObjectNode on ? on.deepCopy() : objectMapper.createObjectNode();
+        upstreamService.applyParamDefaults(upstream, copy);
+        return copy;
     }
 
     public SseEmitter streamChat(JsonNode body, HttpServletRequest servletRequest) {
@@ -111,18 +121,20 @@ public class VllmProxyService {
         String ip = clientIp(servletRequest);
         String model = body.path("model").asText(null);
         int promptTokens = tokenCountUtil.countMessages(body.get("messages"));
+        LlmUpstream upstream = null;
 
         try {
-            LlmUpstream upstream = routeOrThrow(model);
+            upstream = routeOrThrow(model);
             validateModel(apiKey, model);
-            HttpRequest request = buildPost(upstreamService.baseUrl(upstream) + "/chat/completions", body.toString(),
+            ObjectNode outbound = mergeUpstreamParams(body, upstream);
+            HttpRequest request = buildPost(upstreamService.baseUrl(upstream) + "/chat/completions", outbound.toString(),
                     upstreamService.authHeader(upstream, upstreamAuth(servletRequest)));
             HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
 
             if (response.statusCode() != 200) {
                 String errorBody = readAll(response.body());
                 long cost = System.currentTimeMillis() - start;
-                saveLog(apiKey, model, promptTokens, 0, ip, cost, 0, errorBody);
+                saveLog(apiKey, upstream, model, promptTokens, 0, ip, cost, 0, errorBody);
                 safeSend(emitter, SseEmitter.event().data(errorBody), done);
                 safeComplete(emitter, done);
                 return;
@@ -149,16 +161,16 @@ public class VllmProxyService {
             }
 
             long cost = System.currentTimeMillis() - start;
-            saveLog(apiKey, model, promptTokens, tokenCountUtil.count(assistant.toString()), ip, cost, 1, null);
+            saveLog(apiKey, upstream, model, promptTokens, tokenCountUtil.count(assistant.toString()), ip, cost, 1, null);
             safeSend(emitter, SseEmitter.event().data("[DONE]"), done);
             safeComplete(emitter, done);
         } catch (GatewayException e) {
             long cost = System.currentTimeMillis() - start;
-            saveLog(apiKey, model, promptTokens, 0, ip, cost, 0, e.getMessage());
+            saveLog(apiKey, upstream, model, promptTokens, 0, ip, cost, 0, e.getMessage());
             sendErrorAndComplete(emitter, openAiError(e.code, e.getMessage()), done);
         } catch (Exception e) {
             long cost = System.currentTimeMillis() - start;
-            saveLog(apiKey, model, promptTokens, 0, ip, cost, 0, e.getMessage());
+            saveLog(apiKey, upstream, model, promptTokens, 0, ip, cost, 0, e.getMessage());
             sendErrorAndComplete(emitter, openAiError("upstream_error", "Failed to reach vLLM upstream: " + e.getMessage()), done);
         }
     }
@@ -238,11 +250,15 @@ public class VllmProxyService {
         return 0;
     }
 
-    private void saveLog(ApiKey apiKey, String model, int promptTokens, int completionTokens,
+    private void saveLog(ApiKey apiKey, LlmUpstream upstream, String model, int promptTokens, int completionTokens,
                          String ip, long costMs, int status, String errorMsg) {
         RequestLog log = new RequestLog();
         log.setApiKeyId(apiKey == null ? null : apiKey.getId());
         log.setModel(model);
+        log.setUpstreamId(upstream == null ? null : upstream.getId());
+        // 成功才计成本；失败记 0（cost 列保留非 null 以区分旧行）
+        double c = status == 1 ? upstreamService.costOf(upstream, promptTokens, completionTokens, configService) : 0.0;
+        log.setCost(Math.round(c * 1_000_000.0) / 1_000_000.0);
         log.setPromptTokens(promptTokens);
         log.setCompletionTokens(completionTokens);
         log.setRequestIp(ip);

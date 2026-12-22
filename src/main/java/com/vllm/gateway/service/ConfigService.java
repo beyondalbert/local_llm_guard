@@ -102,6 +102,14 @@ public class ConfigService {
                 + completionTokens / 1_000_000.0 * getOutputPricePerM();
     }
 
+    /** 指定上游的价格计算，无则回退全局。 */
+    public double calcCost(long promptTokens, long completionTokens,
+                           Double inputPricePerM, Double outputPricePerM) {
+        double in = inputPricePerM == null ? getInputPricePerM() : inputPricePerM;
+        double out = outputPricePerM == null ? getOutputPricePerM() : outputPricePerM;
+        return promptTokens / 1_000_000.0 * in + completionTokens / 1_000_000.0 * out;
+    }
+
     public Map<String, Object> getAll() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("upstreamUrl", getUpstreamUrl());

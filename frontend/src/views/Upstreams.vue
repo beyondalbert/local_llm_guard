@@ -9,8 +9,10 @@
         </div>
       </div>
       <div class="tip">
-        支持配置多个本地大模型服务（vLLM / Ollama / llama.cpp / LM Studio 等 OpenAI 兼容端点）。
-        请求按 <b>model 名称</b> 匹配上游的模型规则；先匹配的先路由。
+        支持接入 <b>多个</b> 本地大模型服务（vLLM / Ollama / llama.cpp / LM Studio 等 OpenAI 兼容端点），可指向
+        <b>本机</b> 或 <b>局域网中其他机器</b>（填写内网 IP / 主机名即可）。
+        每个上游可配独立的默认参数与价格；终端通过统一接口调用时，网关按 <b>model 名称</b> 自动路由到对应上游，
+        并从 <code>GET /v1/models</code> 聚合返回当前所有可用模型名。
       </div>
 
       <el-table :data="list" v-loading="loading" border stripe>
@@ -30,6 +32,14 @@
         </el-table-column>
         <el-table-column label="模型规则" min-width="180">
           <template #default="{ row }">{{ row.modelPatterns || '全部（*）' }}</template>
+        </el-table-column>
+        <el-table-column label="价格" width="150">
+          <template #default="{ row }">
+            <span v-if="row.inputPricePerM != null || row.outputPricePerM != null" class="price-cell">
+              入 {{ row.inputPricePerM ?? 0 }} · 出 {{ row.outputPricePerM ?? 0 }}
+            </span>
+            <span v-else class="muted">默认</span>
+          </template>
         </el-table-column>
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
@@ -78,8 +88,8 @@
           <el-input v-model="form.name" placeholder="例如：本机 vLLM / Ollama" />
         </el-form-item>
         <el-form-item label="上游地址" required>
-          <el-input v-model="form.baseUrl" placeholder="http://127.0.0.1:8000/v1" />
-          <div class="hint">请填到 /v1 前缀（OpenAI 兼容端点），网关会自动拼 /chat/completions 与 /models。</div>
+          <el-input v-model="form.baseUrl" placeholder="http://192.168.1.23:8000/v1" />
+          <div class="hint">支持局域网内任意主机：填内网 IP 或主机名（例如 <code>http://192.168.1.23:8000/v1</code> 或 <code>http://gpu-server:11434/v1</code>）。请填到 <b>/v1</b> 前缀，网关会自动拼 <code>/chat/completions</code> 与 <code>/models</code>。</div>
         </el-form-item>
         <el-form-item label="API Key">
           <el-input
@@ -107,6 +117,63 @@
         <el-form-item label="描述">
           <el-input v-model="form.description" type="textarea" :rows="2" placeholder="例如：4090 单机 / 内网 8×A100" />
         </el-form-item>
+
+        <el-divider content-position="left">
+          <span class="divider-label">默认参数（客户端未传时生效）</span>
+        </el-divider>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="Temperature">
+              <el-input-number v-model="form.temperature" :min="0" :max="2" :step="0.1" :precision="2" :controls="false" style="width:100%" placeholder="未设置"/>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="Top P">
+              <el-input-number v-model="form.topP" :min="0" :max="1" :step="0.05" :precision="2" :controls="false" style="width:100%" placeholder="未设置"/>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="Max Tokens">
+              <el-input-number v-model="form.maxTokens" :min="1" :max="32768" :step="256" :controls="false" style="width:100%" placeholder="未设置"/>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="Presence Penalty">
+              <el-input-number v-model="form.presencePenalty" :min="-2" :max="2" :step="0.1" :precision="2" :controls="false" style="width:100%" placeholder="未设置"/>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="Frequency Penalty">
+              <el-input-number v-model="form.frequencyPenalty" :min="-2" :max="2" :step="0.1" :precision="2" :controls="false" style="width:100%" placeholder="未设置"/>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <div class="hint" style="margin-bottom:8px">留空表示不注入，完全使用客户端传来的值。</div>
+
+        <el-divider content-position="left">
+          <span class="divider-label">价格（元 / 百万 Token，用于统计计费）</span>
+        </el-divider>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="输入价格">
+              <el-input v-model.number="form.inputPricePerM" placeholder="例如 2" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="输出价格">
+              <el-input v-model.number="form.outputPricePerM" placeholder="例如 6" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="货币">
+              <el-select v-model="form.currency" style="width:100%">
+                <el-option label="CNY (¥)" value="CNY" />
+                <el-option label="USD ($)" value="USD" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <div class="hint" style="margin-bottom:8px">留空则回退全局「模型配置」里的价格。</div>
       </el-form>
       <template #footer>
         <el-button @click="visible = false">取消</el-button>
@@ -128,10 +195,30 @@ const list = ref([])
 const probeMap = reactive({})
 const visible = ref(false)
 const editingId = ref(null)
-const form = reactive({
-  name: '', baseUrl: '', apiKey: '', modelPatterns: '*',
-  enabled: 1, sortOrder: 0, description: '', clearApiKey: false
-})
+const form = reactive(emptyForm())
+
+function emptyForm() {
+  return {
+    name: '', baseUrl: '', apiKey: '', modelPatterns: '*',
+    enabled: 1, sortOrder: 0, description: '', clearApiKey: false,
+    temperature: null, topP: null, maxTokens: null,
+    presencePenalty: null, frequencyPenalty: null,
+    inputPricePerM: null, outputPricePerM: null, currency: 'CNY'
+  }
+}
+
+function extras() {
+  return {
+    temperature: form.temperature,
+    topP: form.topP,
+    maxTokens: form.maxTokens,
+    presencePenalty: form.presencePenalty,
+    frequencyPenalty: form.frequencyPenalty,
+    inputPricePerM: form.inputPricePerM,
+    outputPricePerM: form.outputPricePerM,
+    currency: form.currency || 'CNY'
+  }
+}
 
 async function loadList() {
   loading.value = true
@@ -157,10 +244,7 @@ async function probeAll() {
 
 function openCreate() {
   editingId.value = null
-  Object.assign(form, {
-    name: '', baseUrl: '', apiKey: '', modelPatterns: '*',
-    enabled: 1, sortOrder: 0, description: '', clearApiKey: false
-  })
+  Object.assign(form, emptyForm())
   visible.value = true
 }
 
@@ -174,7 +258,15 @@ function openEdit(row) {
     enabled: row.enabled ?? 1,
     sortOrder: row.sortOrder ?? 0,
     description: row.description || '',
-    clearApiKey: false
+    clearApiKey: false,
+    temperature: row.temperature ?? null,
+    topP: row.topP ?? null,
+    maxTokens: row.maxTokens ?? null,
+    presencePenalty: row.presencePenalty ?? null,
+    frequencyPenalty: row.frequencyPenalty ?? null,
+    inputPricePerM: row.inputPricePerM ?? null,
+    outputPricePerM: row.outputPricePerM ?? null,
+    currency: row.currency || 'CNY'
   })
   visible.value = true
 }
@@ -195,7 +287,8 @@ async function save() {
         modelPatterns: form.modelPatterns,
         enabled: form.enabled,
         sortOrder: form.sortOrder,
-        description: form.description
+        description: form.description,
+        ...extras()
       })
     } else {
       await request.post('/api/admin/upstreams', {
@@ -205,7 +298,8 @@ async function save() {
         modelPatterns: form.modelPatterns,
         enabled: form.enabled,
         sortOrder: form.sortOrder,
-        description: form.description
+        description: form.description,
+        ...extras()
       })
     }
     ElMessage.success('已保存')
@@ -240,4 +334,6 @@ onMounted(loadList)
 .hint { color: #94a3b8; font-size: 12px; line-height: 1.4; margin-top: 4px; }
 .model-pop { max-height: 200px; overflow: auto; font-size: 12px; line-height: 1.6; }
 .model-toggle { margin-left: 6px; color: #3b82f6; font-size: 12px; cursor: pointer; }
+.divider-label { color: #475569; font-size: 13px; font-weight: 600; }
+.price-cell { font-size: 12px; color: #334155; white-space: nowrap; }
 </style>
