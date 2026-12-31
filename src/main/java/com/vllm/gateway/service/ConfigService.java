@@ -23,6 +23,9 @@ public class ConfigService {
     public static final String K_FREQUENCY_PENALTY = "model.frequency_penalty";
     public static final String K_PRICE_INPUT = "price.input-per-m";
     public static final String K_PRICE_OUTPUT = "price.output-per-m";
+    // 远程监控节点 SSH 统一凭据
+    public static final String K_NODE_SSH_USER = "node.ssh-user";
+    public static final String K_NODE_SSH_PASSWORD = "node.ssh-password";
 
     @Value("${vllm.upstream-url}")
     private String defaultUpstreamUrl;
@@ -42,6 +45,8 @@ public class ConfigService {
         putIfAbsent(K_FREQUENCY_PENALTY, "0.0");
         putIfAbsent(K_PRICE_INPUT, "0.0");
         putIfAbsent(K_PRICE_OUTPUT, "0.0");
+        putIfAbsent(K_NODE_SSH_USER, "");
+        putIfAbsent(K_NODE_SSH_PASSWORD, "");
     }
 
     public String getUpstreamUrl() {
@@ -54,6 +59,16 @@ public class ConfigService {
      */
     public String getUpstreamApiKey() {
         return get(K_UPSTREAM_API_KEY, "");
+    }
+
+    /** 远程监控节点统一 SSH 用户名。 */
+    public String getNodeSshUser() {
+        return get(K_NODE_SSH_USER, "");
+    }
+
+    /** 远程监控节点统一 SSH 密码。 */
+    public String getNodeSshPassword() {
+        return get(K_NODE_SSH_PASSWORD, "");
     }
 
     public String getDefaultModel() {
@@ -123,6 +138,9 @@ public class ConfigService {
         map.put("inputPricePerM", getInputPricePerM());
         map.put("outputPricePerM", getOutputPricePerM());
         map.put("currency", "CNY");
+        map.put("nodeSshUser", getNodeSshUser());
+        // 密码不回传明文，仅告知是否已设置
+        map.put("nodeSshPasswordSet", !getNodeSshPassword().isEmpty());
         return map;
     }
 
@@ -140,6 +158,14 @@ public class ConfigService {
         saveValue(values, "frequencyPenalty", K_FREQUENCY_PENALTY);
         saveValue(values, "inputPricePerM", K_PRICE_INPUT);
         saveValue(values, "outputPricePerM", K_PRICE_OUTPUT);
+        saveValue(values, "nodeSshUser", K_NODE_SSH_USER);
+        // 密码：未传或为空则保留原值（前端不回显明文）
+        if (values.containsKey("nodeSshPassword")) {
+            Object pwd = values.get("nodeSshPassword");
+            if (pwd != null && !String.valueOf(pwd).isEmpty()) {
+                set(K_NODE_SSH_PASSWORD, String.valueOf(pwd));
+            }
+        }
     }
 
     private void saveValue(Map<String, Object> values, String key, String dbKey) {

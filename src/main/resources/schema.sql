@@ -80,3 +80,17 @@ CREATE TABLE IF NOT EXISTS llm_upstream (
     create_time        TEXT,
     update_time        TEXT
 );
+
+-- 远程监控节点（局域网内 GB10 算力盒子，SSH 采集）
+CREATE TABLE IF NOT EXISTS monitor_node (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL,
+    host         TEXT NOT NULL,
+    ssh_port     INTEGER DEFAULT 22,
+    ssh_user     TEXT,
+    enabled      INTEGER DEFAULT 1,
+    sort_order   INTEGER DEFAULT 0,
+    description  TEXT,
+    create_time  TEXT,
+    update_time  TEXT
+);
