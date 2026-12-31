@@ -1,6 +1,5 @@
 @echo off
 setlocal enabledelayedexpansion
-chcp 65001 >nul
 
 set "ROOT=%~dp0"
 cd /d "%ROOT%"
@@ -9,12 +8,12 @@ set "CONFIG_FILE=%ROOT%deploy.conf"
 set "CLI_TARGET="
 set "FORCE_LOCAL=0"
 
-rem ---------- è§£æžå‘½ä»¤è¡Œå‚æ•° ----------
+rem ---------- ½âÎöÃüÁîÐÐ²ÎÊý ----------
 :parse_args
 if "%~1"=="" goto :args_done
 if /i "%~1"=="--config" (
     if "%~2"=="" (
-        echo [é”™è¯¯] --config éœ€è¦æŒ‡å®šé…ç½®æ–‡ä»¶è·¯å¾„ã€‚
+        echo [´íÎó] --config ÐèÒªÖ¸¶¨ÅäÖÃÎÄ¼þÂ·¾¶¡£
         exit /b 1
     )
     set "CONFIG_FILE=%~2"
@@ -32,15 +31,15 @@ shift
 goto :parse_args
 :args_done
 
-rem ---------- è¯»å–æ‰“åŒ…é…ç½®æ–‡ä»¶ ----------
+rem ---------- ¶ÁÈ¡´ò°üÅäÖÃÎÄ¼þ ----------
 if exist "%CONFIG_FILE%" (
-    echo [é…ç½®] è¯»å– %CONFIG_FILE%
+    echo [ÅäÖÃ] ¶ÁÈ¡ %CONFIG_FILE%
     call :load_config "%CONFIG_FILE%"
 ) else (
-    echo [é…ç½®] æœªæ‰¾åˆ° %CONFIG_FILE%ï¼Œä½¿ç”¨é»˜è®¤æœ¬åœ°æ‰“åŒ…ã€‚
+    echo [ÅäÖÃ] Î´ÕÒµ½ %CONFIG_FILE%£¬Ê¹ÓÃÄ¬ÈÏ±¾µØ´ò°ü¡£
 )
 
-rem ---------- å†³å®šéƒ¨ç½²æ¨¡å¼ ----------
+rem ---------- ¾ö¶¨²¿ÊðÄ£Ê½ ----------
 set "IS_REMOTE=0"
 set "LOCAL_TARGET=%ROOT%deploy"
 
@@ -58,7 +57,7 @@ if not "!FORCE_LOCAL!"=="1" (
     )
 )
 
-rem ---------- è§£æžè¿œç¨‹ç›®æ ‡ ----------
+rem ---------- ½âÎöÔ¶³ÌÄ¿±ê ----------
 if "!IS_REMOTE!"=="1" (
     if defined SSH_TARGET (
         for /f "tokens=1,* delims=:" %%a in ("!SSH_TARGET!") do (
@@ -75,87 +74,105 @@ if "!IS_REMOTE!"=="1" (
         set "REMOTE_PATH=!DEPLOY_PATH!"
     )
     if "!REMOTE_PATH!"=="" (
-        echo [é”™è¯¯] è¿œç¨‹è·¯å¾„ä¸ºç©ºï¼Œè¯·æ£€æŸ¥é…ç½®æ–‡ä»¶ DEPLOY_PATHã€‚
+        echo [´íÎó] Ô¶³ÌÂ·¾¶Îª¿Õ£¬Çë¼ì²éÅäÖÃÎÄ¼þ DEPLOY_PATH¡£
         exit /b 1
     )
     if "!SSH_HOST!"=="" (
-        echo [é”™è¯¯] è¿œç¨‹ä¸»æœºä¸ºç©ºï¼Œè¯·æ£€æŸ¥é…ç½®æ–‡ä»¶ DEPLOY_HOSTã€‚
+        echo [´íÎó] Ô¶³ÌÖ÷»úÎª¿Õ£¬Çë¼ì²éÅäÖÃÎÄ¼þ DEPLOY_HOST¡£
         exit /b 1
     )
 )
 
 echo ============================================
-echo   Local LLM Guard éƒ¨ç½²è„šæœ¬
+echo   Local LLM Guard ²¿Êð½Å±¾
 if "!IS_REMOTE!"=="1" (
-    echo   æ¨¡å¼: è¿œç¨‹éƒ¨ç½²
-    echo   ç›®æ ‡: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!
+    echo   Ä£Ê½: Ô¶³Ì²¿Êð
+    echo   Ä¿±ê: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!
 ) else (
-    echo   æ¨¡å¼: æœ¬åœ°æ‰“åŒ…
-    echo   ç›®æ ‡: !LOCAL_TARGET!
+    echo   Ä£Ê½: ±¾µØ´ò°ü
+    echo   Ä¿±ê: !LOCAL_TARGET!
 )
 echo ============================================
 echo.
 
-rem ---------- æ‰“åŒ… ----------
-call "%ROOT%build.bat" || exit /b 1
+rem ---------- [1/5] ¹¹½¨£¨Ã¿´Î²¿Êð¶¼ÖØÐÂ´ò°ü£© ----------
+echo [1/5] ÖØÐÂ¹¹½¨×îÐÂ²¿Êð°ü£¨Ç°¶Ë + ºó¶Ë£©...
+echo ------------------------------------------------------------
+call "%ROOT%build.bat"
+if errorlevel 1 (
+    echo ------------------------------------------------------------
+    echo [´íÎó] ¹¹½¨Ê§°Ü£¬ÒÑÖÐÖ¹²¿Êð¡£
+    exit /b 1
+)
+echo ------------------------------------------------------------
 
 if not exist "%ROOT%target\vllm-gateway.jar" (
-    echo [é”™è¯¯] æœªæ‰¾åˆ° target\vllm-gateway.jarã€‚
+    echo [´íÎó] Î´ÕÒµ½ target\vllm-gateway.jar¡£
     exit /b 1
 )
 
-rem ---------- æœ¬åœ°æš‚å­˜ ----------
+rem ---------- [2/5] Ð£Ñé²úÎï ----------
+echo.
+echo [2/5] Ð£Ñé¹¹½¨²úÎï...
+for %%F in ("%ROOT%target\vllm-gateway.jar") do (
+    echo   jar ÎÄ¼þ: %%~nxF
+    echo   jar ´óÐ¡: %%~zF ×Ö½Ú
+    echo   jar Ê±¼ä: %%~tF
+)
+
+rem ---------- [3/5] ±¾µØÔÝ´æ ----------
+echo.
+echo [3/5] ×¼±¸²¿ÊðÎÄ¼þ£¨ÔÝ´æµ½ deploy\£©...
 set "STAGE=%ROOT%deploy"
 if not exist "%STAGE%" mkdir "%STAGE%"
 if not exist "%STAGE%\data" mkdir "%STAGE%\data"
 
-echo [éƒ¨ç½²] å‡†å¤‡éƒ¨ç½²æ–‡ä»¶...
 copy /Y "%ROOT%target\vllm-gateway.jar" "%STAGE%\vllm-gateway.jar" >nul || goto :fail
 copy /Y "%ROOT%start.bat" "%STAGE%\start.bat" >nul || goto :fail
 copy /Y "%ROOT%start.sh" "%STAGE%\start.sh" >nul || goto :fail
-rem éƒ¨ç½²åŒ…ä¸€å¹¶å¸¦ä¸Šå®Œæ•´ç‰ˆç³»ç»Ÿè¯´æ˜Ž
 if exist "%ROOT%README.md" copy /Y "%ROOT%README.md" "%STAGE%\README.md" >nul
 if exist "%ROOT%deploy.conf.example" copy /Y "%ROOT%deploy.conf.example" "%STAGE%\deploy.conf.example" >nul
 
-rem ä¿è¯ Linux è„šæœ¬ä¸º LF è¡Œå°¾ï¼ˆé¿å… bash\r æŠ¥é”™ï¼‰
-echo [éƒ¨ç½²] è§„èŒƒåŒ– start.sh è¡Œå°¾ä¸º LF...
+rem ±£Ö¤ Linux ½Å±¾Îª LF ÐÐÎ²£¨±ÜÃâ bash\r ±¨´í£©
+echo   ¹æ·¶»¯ start.sh ÐÐÎ²Îª LF...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$p='%STAGE%\start.sh'; $t=[IO.File]::ReadAllText($p); $t=$t -replace '\r\n',([string][char]10); [IO.File]::WriteAllText($p,$t,(New-Object System.Text.UTF8Encoding($false)))" || goto :fail
 
 (
-    echo Local LLM Guard éƒ¨ç½²åŒ…
+    echo Local LLM Guard ²¿Êð°ü
     echo.
-    echo ç›®å½•è¯´æ˜Ž:
-    echo   vllm-gateway.jar  å¯æ‰§è¡Œ JAR
-    echo   start.bat         Windows å¯åŠ¨è„šæœ¬
-    echo   start.sh          Linux å¯åŠ¨è„šæœ¬
-    echo   README.md         å®Œæ•´åŠŸèƒ½ä¸Žä½¿ç”¨è¯´æ˜Ž
-    echo   data\             SQLite æ•°æ®åº“ç›®å½•ï¼ˆé¦–æ¬¡è¿è¡Œè‡ªåŠ¨ç”Ÿæˆ vllm_gateway.dbï¼‰
+    echo Ä¿Â¼ËµÃ÷:
+    echo   vllm-gateway.jar  ¿ÉÖ´ÐÐ JAR
+    echo   start.bat         Windows Æô¶¯½Å±¾
+    echo   start.sh          Linux Æô¶¯½Å±¾
+    echo   README.md         ÍêÕû¹¦ÄÜÓëÊ¹ÓÃËµÃ÷
+    echo   data\             SQLite Êý¾Ý¿âÄ¿Â¼£¨Ê×´ÎÔËÐÐ×Ô¶¯Éú³É vllm_gateway.db£©
     echo.
-    echo å¿«é€Ÿå¯åŠ¨ï¼ˆè¯¦è§ README.mdï¼‰:
-    echo   Windows: start.bat    ï¼ˆåœæ­¢ start.bat stopï¼ŒçŠ¶æ€ start.bat statusï¼‰
-    echo   Linux:    ./start.sh  å‚æ•°ä¸º start / restart / stop / status
+    echo ¿ìËÙÆô¶¯£¨Ïê¼û README.md£©:
+    echo   Windows: start.bat    £¨Í£Ö¹ start.bat stop£¬×´Ì¬ start.bat status£©
+    echo   Linux:    ./start.sh  ²ÎÊýÎª start / restart / stop / status
     echo.
-    echo é»˜è®¤ç®¡ç†å‘˜: admin / Admin@123456
-    echo ç®¡ç†å°:    http://127.0.0.1:8080
+    echo Ä¬ÈÏ¹ÜÀíÔ±: admin / Admin@123456
+    echo ¹ÜÀíÌ¨:    http://127.0.0.1:8080
 ) > "%STAGE%\README.txt"
+echo   ÒÑÔÝ´æ: vllm-gateway.jar / start.sh / start.bat / README.md / README.txt
 
 if "!IS_REMOTE!"=="1" goto :remote_deploy
 
 echo.
-echo [å®Œæˆ] æœ¬åœ°éƒ¨ç½²åŒ…å·²ç”Ÿæˆ: %STAGE%
+echo [Íê³É] ±¾µØ²¿Êð°üÒÑÉú³É: %STAGE%
 exit /b 0
 
-rem ================= è¿œç¨‹éƒ¨ç½² =================
+rem ================= Ô¶³Ì²¿Êð =================
 :remote_deploy
-where scp >nul 2>&1 || (echo [é”™è¯¯] æœªæ‰¾åˆ° scpï¼Œè¯·å®‰è£… OpenSSH å®¢æˆ·ç«¯å¹¶åŠ å…¥ PATHã€‚ & exit /b 1)
-where ssh >nul 2>&1 || (echo [é”™è¯¯] æœªæ‰¾åˆ° sshï¼Œè¯·å®‰è£… OpenSSH å®¢æˆ·ç«¯å¹¶åŠ å…¥ PATHã€‚ & exit /b 1)
+where scp >nul 2>&1 || (echo [´íÎó] Î´ÕÒµ½ scp£¬Çë°²×° OpenSSH ¿Í»§¶Ë²¢¼ÓÈë PATH¡£ & exit /b 1)
+where ssh >nul 2>&1 || (echo [´íÎó] Î´ÕÒµ½ ssh£¬Çë°²×° OpenSSH ¿Í»§¶Ë²¢¼ÓÈë PATH¡£ & exit /b 1)
 
 set "SSH_PORT=22"
 if not "!DEPLOY_SSH_PORT!"=="" set "SSH_PORT=!DEPLOY_SSH_PORT!"
 set "SSH_KEY="
 if not "!DEPLOY_SSH_KEY!"=="" set "SSH_KEY=!DEPLOY_SSH_KEY:\=/!"
 
-rem ---------- ç»„è£…è¿œç¨‹é‡å¯å‘½ä»¤ ----------
+rem ---------- ×é×°Ô¶³Ì»·¾³±äÁ¿ ----------
 set "REMOTE_ENV="
 if not "!DEPLOY_SERVER_PORT!"=="" set "REMOTE_ENV=SERVER_PORT='!DEPLOY_SERVER_PORT!'"
 if not "!DEPLOY_UPSTREAM_URL!"=="" (
@@ -169,7 +186,9 @@ if defined REMOTE_ENV (
     set "RUN_RESTART=!RUN_RESTART! && ./start.sh restart"
 )
 
-rem ---------- ä¼˜å…ˆï¼šæ‰“åŒ…æˆå•ä¸ª tar.gzï¼Œé€šè¿‡ä¸€æ¡ SSH è¿žæŽ¥å®Œæˆâ€œä¸Šä¼ +é‡å¯â€ï¼ˆåªéœ€ä¸€æ¬¡å¯†ç ï¼‰ ----------
+rem ---------- [4/5] ´ò°ü tar.gz ----------
+echo.
+echo [4/5] ´ò°ü²¿ÊðÎÄ¼þ...
 set "ARCHIVE=%TEMP%\llm_guard_deploy.tar.gz"
 del "!ARCHIVE!" >nul 2>&1
 where tar >nul 2>&1
@@ -181,32 +200,43 @@ if errorlevel 1 (
 )
 
 if "!USE_TAR!"=="1" (
+    for %%F in ("!ARCHIVE!") do echo   ÒÑ´ò°ü: %%~nxF ^(%%~zF ×Ö½Ú^)
     echo.
-    echo [è¿œç¨‹] æ‰“åŒ…ä¸Šä¼ å¹¶é‡å¯ï¼ˆå•è¿žæŽ¥ï¼Œä»…éœ€ä¸€æ¬¡è®¤è¯ï¼‰: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!
-    set "SSH_ONESHOT=mkdir -p '!REMOTE_PATH!' && cat > '!REMOTE_PATH!/.llm_guard_deploy.tgz' && tar -xzf '!REMOTE_PATH!/.llm_guard_deploy.tgz' -C '!REMOTE_PATH!' && rm -f '!REMOTE_PATH!/.llm_guard_deploy.tgz' && !RUN_RESTART!"
+    echo [5/5] ÉÏ´«²¢ÖØÆôÔ¶³Ì·þÎñ...
+    echo   Ä¿±ê: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!  ^(¶Ë¿Ú !SSH_PORT!^)
+    echo   ^>^> ½ÓÏÂÀ´»áÌáÊ¾ÊäÈëÒ»´Î·þÎñÆ÷ÃÜÂë ^<^<
+    echo ------------------------------------------------------------
+    set "SSH_ONESHOT=set -e; echo '[Ô¶³Ì 1/5] ×¼±¸Ä¿Â¼ !REMOTE_PATH!'; mkdir -p '!REMOTE_PATH!'; echo '[Ô¶³Ì 2/5] ½ÓÊÕ²¿Êð°ü...'; cat > '!REMOTE_PATH!/.llm_guard_deploy.tgz'; echo '[Ô¶³Ì 3/5] ½âÑ¹²¿Êð°ü...'; tar -xzf '!REMOTE_PATH!/.llm_guard_deploy.tgz' -C '!REMOTE_PATH!'; rm -f '!REMOTE_PATH!/.llm_guard_deploy.tgz'; ls -l '!REMOTE_PATH!/vllm-gateway.jar'; echo '[Ô¶³Ì 4/5] ÖØÆô·þÎñ...'; !RUN_RESTART!; echo '[Ô¶³Ì 5/5] ½¡¿µ¼ì²é...'; sleep 3; curl -sf -o /dev/null http://127.0.0.1:${SERVER_PORT:-8080}/ && echo '  [Ô¶³Ì] ½¡¿µ¼ì²éÍ¨¹ý£¬·þÎñÒÑÆô¶¯' || echo '  [Ô¶³Ì] ½¡¿µ¼ì²éÎ´Í¨¹ý£¬Çë²é¿´ !REMOTE_PATH!/logs/console.log'"
     call :do_ssh_stdin "!ARCHIVE!" "!SSH_ONESHOT!"
     set "SCP_RC=!errorlevel!"
     del "!ARCHIVE!" >nul 2>&1
+    echo ------------------------------------------------------------
     if not "!SCP_RC!"=="0" goto :fail
     goto :remote_done
 )
 
-rem ---------- å›žé€€ï¼šæ—  tar å¯ç”¨ï¼Œé€ä¸ª scp ä¸Šä¼  + å•ç‹¬ ssh é‡å¯ï¼ˆä¼šå¤šæ¬¡è¾“å…¥å¯†ç ï¼‰ ----------
+rem ---------- »ØÍË£ºÎÞ tar ¿ÉÓÃ£¬Öð¸ö scp ÉÏ´« + µ¥¶À ssh ÖØÆô ----------
+echo   ±¾»úÎÞ tar£¬¸ÄÓÃÖð¸ö scp ÉÏ´«£¨»á¶à´ÎÊäÈëÃÜÂë£©...
 echo.
-echo [è¿œç¨‹] ä¸Šä¼ éƒ¨ç½²æ–‡ä»¶åˆ° !SSH_USER!@!SSH_HOST!:!REMOTE_PATH! ...
+echo [5/5] ÉÏ´«²¢ÖØÆôÔ¶³Ì·þÎñ...
+echo   Ä¿±ê: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!  ^(¶Ë¿Ú !SSH_PORT!^)
+echo ------------------------------------------------------------
+echo   [Ô¶³Ì 1/4] ÉÏ´« vllm-gateway.jar...
 call :do_scp "%STAGE%\vllm-gateway.jar" "!REMOTE_PATH!/vllm-gateway.jar" || goto :fail
+echo   [Ô¶³Ì 2/4] ÉÏ´« start.sh...
 call :do_scp "%STAGE%\start.sh" "!REMOTE_PATH!/start.sh" || goto :fail
+echo   [Ô¶³Ì 3/4] ÉÏ´« README.txt...
 call :do_scp "%STAGE%\README.txt" "!REMOTE_PATH!/README.txt" || goto :fail
-
-echo [è¿œç¨‹] é‡å¯æœåŠ¡...
+echo   [Ô¶³Ì 4/4] ÖØÆô·þÎñ...
 call :do_ssh "!RUN_RESTART!" || goto :fail
+echo ------------------------------------------------------------
 
 :remote_done
 echo.
-echo [å®Œæˆ] è¿œç¨‹éƒ¨ç½²æˆåŠŸ: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!
+echo [Íê³É] Ô¶³Ì²¿Êð³É¹¦: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!
 exit /b 0
 
-rem ---------- å­ç¨‹åºï¼šå•æ¡ ssh ä¼šè¯ï¼Œæœ¬åœ°æ–‡ä»¶ä»Ž stdin é€å…¥è¿œç«¯ï¼ˆä¸€æ¬¡è®¤è¯ï¼‰ ----------
+rem ---------- ×Ó³ÌÐò£ºµ¥Ìõ ssh »á»°£¬±¾µØÎÄ¼þ´Ó stdin ËÍÈëÔ¶¶Ë£¨Ò»´ÎÈÏÖ¤£© ----------
 :do_ssh_stdin
 if defined SSH_KEY (
     ssh -i "!SSH_KEY!" -p "!SSH_PORT!" -T "!SSH_USER!@!SSH_HOST!" "%~2" < "%~1"
@@ -215,7 +245,7 @@ if defined SSH_KEY (
 )
 exit /b %errorlevel%
 
-rem ---------- å­ç¨‹åºï¼šscp ä¸Šä¼  ----------
+rem ---------- ×Ó³ÌÐò£ºscp ÉÏ´« ----------
 :do_scp
 if defined SSH_KEY (
     scp -i "!SSH_KEY!" -P "!SSH_PORT!" "%~1" "!SSH_USER!@!SSH_HOST!:%~2"
@@ -224,7 +254,7 @@ if defined SSH_KEY (
 )
 exit /b %errorlevel%
 
-rem ---------- å­ç¨‹åºï¼šssh æ‰§è¡Œ ----------
+rem ---------- ×Ó³ÌÐò£ºssh Ö´ÐÐ ----------
 :do_ssh
 if defined SSH_KEY (
     ssh -i "!SSH_KEY!" -p "!SSH_PORT!" "!SSH_USER!@!SSH_HOST!" "%~1"
@@ -235,10 +265,10 @@ exit /b %errorlevel%
 
 :fail
 echo.
-echo [é”™è¯¯] éƒ¨ç½²å¤±è´¥ã€‚
+echo [´íÎó] ²¿ÊðÊ§°Ü¡£
 exit /b 1
 
-rem ================= è¯»å–é…ç½®æ–‡ä»¶ =================
+rem ================= ¶ÁÈ¡ÅäÖÃÎÄ¼þ =================
 :load_config
 set "CFG_FILE=%~1"
 for /f "usebackq eol=# tokens=1,* delims==" %%a in ("!CFG_FILE!") do (

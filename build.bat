@@ -1,61 +1,60 @@
 @echo off
 setlocal
-chcp 65001 >nul
 
 set "ROOT=%~dp0"
 cd /d "%ROOT%"
 
 echo ============================================
-echo   Local LLM Guard æ‰“åŒ…è„šæœ¬
+echo   Local LLM Guard ´ò°ü½Å±¾
 echo ============================================
 echo.
 
-rem ---------- æ£€æŸ¥ Maven ----------
+rem ---------- ¼ì²é Maven ----------
 where mvn >nul 2>&1
 if errorlevel 1 (
-    echo [é”™è¯¯] æœªæ‰¾åˆ° mvnï¼Œè¯·å…ˆå®‰è£… Maven å¹¶åŠ å…¥ PATHã€‚
+    echo [´íÎó] Î´ÕÒµ½ mvn£¬ÇëÏÈ°²×° Maven ²¢¼ÓÈë PATH¡£
     exit /b 1
 )
 
-echo [1/3] æž„å»ºå‰ç«¯...
+echo [1/3] ¹¹½¨Ç°¶Ë...
 if exist "%ROOT%frontend" (
     pushd "%ROOT%frontend"
     if not exist node_modules (
-        echo   é¦–æ¬¡æž„å»ºï¼Œå®‰è£…å‰ç«¯ä¾èµ–...
+        echo   Ê×´Î¹¹½¨£¬°²×°Ç°¶ËÒÀÀµ...
         call npm install || goto :fail
     )
     call npm run build || goto :fail
     popd
 ) else (
-    echo   æœªæ‰¾åˆ° frontend ç›®å½•ï¼Œè·³è¿‡å‰ç«¯æž„å»ºã€‚
+    echo   Î´ÕÒµ½ frontend Ä¿Â¼£¬Ìø¹ýÇ°¶Ë¹¹½¨¡£
 )
 
 echo.
-echo [2/3] Maven æ‰“åŒ…ï¼ˆè·³è¿‡æµ‹è¯•ï¼‰...
-rem å…ˆåœæ­¢æ­£åœ¨è¿è¡Œçš„æœåŠ¡ï¼šè¿è¡Œä¸­çš„ java è¿›ç¨‹ä¼šé”å®š target\vllm-gateway.jarï¼Œ
-rem å¯¼è‡´ mvn clean æ— æ³•åˆ é™¤ã€‚è‹¥ start.bat å­˜åœ¨åˆ™è°ƒç”¨å…¶ stopã€‚
+echo [2/3] Maven ´ò°ü£¨Ìø¹ý²âÊÔ£©...
+rem ÏÈÍ£Ö¹ÕýÔÚÔËÐÐµÄ·þÎñ£ºÔËÐÐÖÐµÄ java ½ø³Ì»áËø¶¨ target\vllm-gateway.jar£¬
+rem µ¼ÖÂ mvn clean ÎÞ·¨É¾³ý¡£Èô start.bat ´æÔÚÔòµ÷ÓÃÆä stop¡£
 if exist "%ROOT%start.bat" (
-    echo   åœæ­¢å¯èƒ½æ­£åœ¨è¿è¡Œçš„æœåŠ¡ï¼Œé‡Šæ”¾ jar æ–‡ä»¶é”...
+    echo   Í£Ö¹¿ÉÄÜÕýÔÚÔËÐÐµÄ·þÎñ£¬ÊÍ·Å jar ÎÄ¼þËø...
     call "%ROOT%start.bat" stop >nul 2>&1
-    rem å…œåº•ï¼šç›´æŽ¥ç»“æŸå‘½ä»¤è¡Œå« vllm-gateway.jar çš„ java è¿›ç¨‹
+    rem ¶µµ×£ºÖ±½Ó½áÊøÃüÁîÐÐº¬ vllm-gateway.jar µÄ java ½ø³Ì
     powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"name='java.exe'\" | Where-Object { $_.CommandLine -match 'vllm-gateway' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
     ping -n 3 127.0.0.1 >nul 2>&1
 )
 call mvn clean package -DskipTests || goto :fail
 
 echo.
-echo [3/3] æ£€æŸ¥æž„å»ºäº§ç‰©...
+echo [3/3] ¼ì²é¹¹½¨²úÎï...
 if not exist "%ROOT%target\vllm-gateway.jar" (
-    echo [é”™è¯¯] æœªç”Ÿæˆ target\vllm-gateway.jarã€‚
+    echo [´íÎó] Î´Éú³É target\vllm-gateway.jar¡£
     goto :fail
 )
 
 echo.
-echo [å®Œæˆ] æ‰“åŒ…æˆåŠŸ: %ROOT%target\vllm-gateway.jar
+echo [Íê³É] ´ò°ü³É¹¦: %ROOT%target\vllm-gateway.jar
 exit /b 0
 
 :fail
 popd 2>nul
 echo.
-echo [é”™è¯¯] æž„å»ºå¤±è´¥ï¼Œè¯·æ£€æŸ¥ä¸Šæ–¹è¾“å‡ºã€‚
+echo [´íÎó] ¹¹½¨Ê§°Ü£¬Çë¼ì²éÉÏ·½Êä³ö¡£
 exit /b 1

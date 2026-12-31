@@ -1,16 +1,15 @@
 @echo off
 setlocal
-chcp 65001 >nul
 title Local LLM Guard
 
 set "ROOT=%~dp0"
 cd /d "%ROOT%"
 
-rem ---------- å‘½ä»¤ï¼šstop / status ----------
+rem ---------- ÃüÁî£ºstop / status ----------
 if /i "%~1"=="stop" goto :do_stop
 if /i "%~1"=="status" goto :do_status
 
-rem ---------- æŸ¥æ‰¾ Java 17+ ----------
+rem ---------- ²éÕÒ Java 17+ ----------
 set "JAVA_EXE="
 set "JAVA_VER="
 
@@ -28,26 +27,26 @@ if not defined JAVA_EXE (
 )
 
 if not defined JAVA_EXE (
-    echo [é”™è¯¯] æœªæ‰¾åˆ° Java 17 æˆ–æ›´é«˜ç‰ˆæœ¬ã€‚
-    echo   è¯·å®‰è£… JDK 17+ï¼Œæˆ–è®¾ç½® JAVA_HOME æŒ‡å‘ JDK 17+ çš„å®‰è£…ç›®å½•ã€‚
+    echo [´íÎó] Î´ÕÒµ½ Java 17 »ò¸ü¸ß°æ±¾¡£
+    echo   Çë°²×° JDK 17+£¬»òÉèÖÃ JAVA_HOME Ö¸Ïò JDK 17+ µÄ°²×°Ä¿Â¼¡£
     exit /b 1
 )
 
-rem ---------- å®šä½ JAR ----------
+rem ---------- ¶¨Î» JAR ----------
 set "JAR=%ROOT%vllm-gateway.jar"
 if not exist "%JAR%" set "JAR=%ROOT%target\vllm-gateway.jar"
 if not exist "%JAR%" (
-    echo [é”™è¯¯] æœªæ‰¾åˆ° vllm-gateway.jarï¼Œè¯·å…ˆè¿è¡Œ build.bat æ‰“åŒ…ï¼Œæˆ–å°†å…¶æ”¾åˆ°è„šæœ¬åŒç›®å½•ã€‚
+    echo [´íÎó] Î´ÕÒµ½ vllm-gateway.jar£¬ÇëÏÈÔËĞĞ build.bat ´ò°ü£¬»ò½«Æä·Åµ½½Å±¾Í¬Ä¿Â¼¡£
     exit /b 1
 )
 
 if not exist "%ROOT%data" mkdir "%ROOT%data"
 set "PID_FILE=%ROOT%data\vllm-gateway.pid"
 
-rem æ•°æ®åº“å›ºå®šè½åœ¨è„šæœ¬äº‹ç›®å½•ä¸‹çš„ data\ï¼Œä¸å¯åŠ¨æ—¶æ‰€åœ¨ç›®å½•æ— å…³
+rem Êı¾İ¿â¹Ì¶¨ÂäÔÚ½Å±¾ÊÂÄ¿Â¼ÏÂµÄ data\£¬ÓëÆô¶¯Ê±ËùÔÚÄ¿Â¼ÎŞ¹Ø
 if not defined SPRING_DATASOURCE_URL set "SPRING_DATASOURCE_URL=jdbc:sqlite:%ROOT:\=/%data/vllm_gateway.db"
 
-rem ---------- ç»„è£…å¯åŠ¨å‚æ•° ----------
+rem ---------- ×é×°Æô¶¯²ÎÊı ----------
 set "ARGS=--spring.profiles.active=prod"
 if not "%SERVER_PORT%"=="" set "ARGS=%ARGS% --server.port=%SERVER_PORT%"
 if not "%VLLM_UPSTREAM_URL%"=="" set "ARGS=%ARGS% --vllm.upstream-url=%VLLM_UPSTREAM_URL%"
@@ -58,54 +57,54 @@ echo [JAR ] %JAR%
 echo [Args] %ARGS%
 echo [DB  ] %SPRING_DATASOURCE_URL%
 echo [PID ] %PID_FILE%
-echo [å¯åŠ¨] æŒ‰ Ctrl+C åœæ­¢æœåŠ¡ï¼›å¦å¼€çª—å£è¿è¡Œ start.bat stop å¯åœæ­¢ã€‚
+echo [Æô¶¯] °´ Ctrl+C Í£Ö¹·şÎñ£»Áí¿ª´°¿ÚÔËĞĞ start.bat stop ¿ÉÍ£Ö¹¡£
 echo.
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$env:VLLM_ARGS='%ARGS%'; $p=Start-Process -FilePath '%JAVA_EXE%' -ArgumentList (@('-jar','%JAR%') + @($env:VLLM_ARGS -split ' ')) -NoNewWindow -PassThru; Set-Content -Path '%PID_FILE%' -Value $p.Id; $p.WaitForExit(); Remove-Item -Path '%PID_FILE%' -ErrorAction SilentlyContinue"
 
 exit /b %errorlevel%
 
-rem ---------- åœæ­¢æœåŠ¡ ----------
+rem ---------- Í£Ö¹·şÎñ ----------
 :do_stop
 set "PID_FILE=%ROOT%data\vllm-gateway.pid"
 if not exist "%PID_FILE%" goto :stop_no_file
 set /p PID=<"%PID_FILE%"
 tasklist /FI "PID eq %PID%" 2>nul | findstr /C:"%PID%" >nul
 if errorlevel 1 (
-    echo [æç¤º] PID æ–‡ä»¶å­˜åœ¨ä½†è¿›ç¨‹å·²é€€å‡ºï¼Œæ¸…ç† PID æ–‡ä»¶ã€‚
+    echo [ÌáÊ¾] PID ÎÄ¼ş´æÔÚµ«½ø³ÌÒÑÍË³ö£¬ÇåÀí PID ÎÄ¼ş¡£
     del "%PID_FILE%" >nul 2>&1
     exit /b 0
 )
-echo [åœæ­¢] PID %PID%
+echo [Í£Ö¹] PID %PID%
 taskkill /PID %PID% /T /F >nul 2>&1
 del "%PID_FILE%" >nul 2>&1
-echo [å®Œæˆ] æœåŠ¡å·²åœæ­¢ã€‚
+echo [Íê³É] ·şÎñÒÑÍ£Ö¹¡£
 exit /b 0
 
 :stop_no_file
-echo [æç¤º] æœªæ‰¾åˆ° PID æ–‡ä»¶ï¼Œå°è¯•æŒ‰ JAR è·¯å¾„æŸ¥æ‰¾å¹¶åœæ­¢...
+echo [ÌáÊ¾] Î´ÕÒµ½ PID ÎÄ¼ş£¬³¢ÊÔ°´ JAR Â·¾¶²éÕÒ²¢Í£Ö¹...
 set "JAR=%ROOT%vllm-gateway.jar"
 if not exist "%JAR%" set "JAR=%ROOT%target\vllm-gateway.jar"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$j='%JAR%'; $ps=Get-CimInstance Win32_Process -Filter \"Name='java.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($j) }; if($ps){ $ps | ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Write-Output ('[åœæ­¢] PID ' + $_.ProcessId) }; Write-Output '[å®Œæˆ] æœåŠ¡å·²åœæ­¢ã€‚' } else { Write-Output '[æç¤º] æœªæ‰¾åˆ°è¿è¡Œä¸­çš„æœåŠ¡ã€‚' }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$j='%JAR%'; $ps=Get-CimInstance Win32_Process -Filter \"Name='java.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($j) }; if($ps){ $ps | ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Write-Output ('[Í£Ö¹] PID ' + $_.ProcessId) }; Write-Output '[Íê³É] ·şÎñÒÑÍ£Ö¹¡£' } else { Write-Output '[ÌáÊ¾] Î´ÕÒµ½ÔËĞĞÖĞµÄ·şÎñ¡£' }"
 exit /b 0
 
-rem ---------- æŸ¥çœ‹çŠ¶æ€ ----------
+rem ---------- ²é¿´×´Ì¬ ----------
 :do_status
 set "PID_FILE=%ROOT%data\vllm-gateway.pid"
 if not exist "%PID_FILE%" (
-    echo [çŠ¶æ€] æœªè¿è¡Œ
+    echo [×´Ì¬] Î´ÔËĞĞ
     exit /b 0
 )
 set /p PID=<"%PID_FILE%"
 tasklist /FI "PID eq %PID%" 2>nul | findstr /C:"%PID%" >nul
 if errorlevel 1 (
-    echo [çŠ¶æ€] æœªè¿è¡Œï¼ˆPID æ–‡ä»¶æ®‹ç•™ï¼Œè¿›ç¨‹å·²é€€å‡ºï¼‰
+    echo [×´Ì¬] Î´ÔËĞĞ£¨PID ÎÄ¼ş²ĞÁô£¬½ø³ÌÒÑÍË³ö£©
     exit /b 0
 )
-echo [çŠ¶æ€] è¿è¡Œä¸­ (PID %PID%)
+echo [×´Ì¬] ÔËĞĞÖĞ (PID %PID%)
 exit /b 0
 
-rem ---------- å­ç¨‹åºï¼šå°è¯•æŸä¸ª java å¹¶æ ¡éªŒç‰ˆæœ¬ ----------
+rem ---------- ×Ó³ÌĞò£º³¢ÊÔÄ³¸ö java ²¢Ğ£Ñé°æ±¾ ----------
 :try_java
 set "CAND=%~1"
 set "VTMP=%TEMP%\vllm_java_ver.tmp"
