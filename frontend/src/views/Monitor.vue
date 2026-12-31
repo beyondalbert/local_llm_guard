@@ -4,6 +4,7 @@
       <div class="title">设备监控</div>
       <div class="actions">
         <span class="updated">上次刷新：{{ lastUpdate || '—' }}</span>
+        <el-button size="small" type="primary" @click="openAddNode">+ 添加设备</el-button>
         <el-button size="small" @click="refreshAll" :loading="refreshing">刷新全部</el-button>
         <el-button size="small" @click="loadLocal" :loading="loading">刷新本机</el-button>
         <el-button size="small" @click="openNodeManage">节点管理</el-button>
@@ -43,6 +44,14 @@
           <div class="node-metric"><span>GPU</span><b>{{ nodeGpu(n) }}</b></div>
         </div>
         <div v-else class="node-err muted">尚未采集，点「刷新全部」</div>
+      </div>
+
+      <!-- 添加入口卡片 -->
+      <div class="node-card add-card" @click="openAddNode">
+        <div class="add-inner">
+          <span class="add-plus">+</span>
+          <span class="add-text">添加设备</span>
+        </div>
       </div>
     </div>
 
@@ -425,6 +434,12 @@ function nodeGpu(n) {
 }
 
 // ─────────── 节点管理 ───────────
+/** 从工具栏/卡片直接打开“添加设备”。 */
+async function openAddNode() {
+  await openNodeManage()
+  resetNodeForm()
+}
+
 async function openNodeManage() {
   nodeDialog.value = true
   await loadNodes()
@@ -650,6 +665,11 @@ onBeforeUnmount(() => {
 .node-metric b { font-size: 14px; color: #0f172a; }
 .node-err { font-size: 12px; color: #b91c1c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-err.muted { color: #94a3b8; }
+.node-card.add-card { display: flex; align-items: center; justify-content: center; border-style: dashed; border-color: #cbd5e1; background: #fafbfc; min-height: 78px; }
+.node-card.add-card:hover { border-color: #3b82f6; background: #f0f7ff; }
+.add-inner { display: flex; flex-direction: column; align-items: center; gap: 2px; color: #64748b; }
+.add-plus { font-size: 20px; line-height: 1; color: #3b82f6; }
+.add-text { font-size: 12px; }
 
 /* 节点管理对话框 */
 .ssh-cred { background: #f8fafc; border-radius: 8px; padding: 12px 14px; }
