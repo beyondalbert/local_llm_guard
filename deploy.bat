@@ -204,6 +204,8 @@ if defined REMOTE_ENV (
 ) else (
     set "RUN_RESTART=!RUN_RESTART! && ./start.sh restart"
 )
+set "REMOTE_ENV_RUN="
+if defined REMOTE_ENV set "REMOTE_ENV_RUN=!REMOTE_ENV!"
 
 rem ---------- [4/5] 打包 tar.gz ----------
 echo.
@@ -225,7 +227,7 @@ if "!USE_TAR!"=="1" (
     echo   目标: !SSH_USER!@!SSH_HOST!:!REMOTE_PATH!  ^(端口 !SSH_PORT!^)
     echo   ^>^> 接下来会提示输入一次服务器密码 ^<^<
     echo ------------------------------------------------------------
-    set "SSH_ONESHOT=set -e; echo '[远程 1/5] 准备目录 !REMOTE_PATH!'; mkdir -p '!REMOTE_PATH!'; echo '[远程 2/5] 接收部署包...'; cat > '!REMOTE_PATH!/.llm_guard_deploy.tgz'; echo '[远程 3/5] 解压部署包...'; tar -xzf '!REMOTE_PATH!/.llm_guard_deploy.tgz' -C '!REMOTE_PATH!'; rm -f '!REMOTE_PATH!/.llm_guard_deploy.tgz'; ls -l '!REMOTE_PATH!/vllm-gateway.jar'; echo '[远程 4/5] 重启服务...'; !RUN_RESTART!; echo '[远程 5/5] 健康检查...'; sleep 3; curl -sf -o /dev/null http://127.0.0.1:${SERVER_PORT:-8080}/ && echo '  [远程] 健康检查通过，服务已启动' || echo '  [远程] 健康检查未通过，请查看 !REMOTE_PATH!/logs/console.log'"
+    set "SSH_ONESHOT=set -e; echo '[远程 1/6] 准备目录 !REMOTE_PATH!'; mkdir -p '!REMOTE_PATH!'; echo '[远程 2/6] 接收部署包...'; cat > '!REMOTE_PATH!/.llm_guard_deploy.tgz'; echo '[远程 3/6] 解压部署包...'; tar -xzf '!REMOTE_PATH!/.llm_guard_deploy.tgz' -C '!REMOTE_PATH!'; rm -f '!REMOTE_PATH!/.llm_guard_deploy.tgz'; ls -l '!REMOTE_PATH!/vllm-gateway.jar'; echo '[远程 4/6] 停止旧进程...'; cd '!REMOTE_PATH!' && chmod +x start.sh && ./start.sh stop; echo '[远程 5/6] 启动新进程...'; !REMOTE_ENV_RUN! ./start.sh start; echo '[远程 6/6] 校验服务与静态资源...'; sleep 6; curl -sf -o /dev/null http://127.0.0.1:${SERVER_PORT:-8080}/ && echo '  [远程] 健康检查通过' || echo '  [远程] 健康检查未通过，请查看 !REMOTE_PATH!/logs/console.log'; curl -s http://127.0.0.1:${SERVER_PORT:-8080}/ -o /tmp/llg_idx.html; unzip -p '!REMOTE_PATH!/vllm-gateway.jar' BOOT-INF/classes/static/index.html > /tmp/llg_jar.html; echo -n '  [远程] 线上首页引用: '; grep -o 'assets/index-[a-zA-Z0-9_-]*[.]js' /tmp/llg_idx.html; echo -n '  [远程] jar 内首页引用: '; grep -o 'assets/index-[a-zA-Z0-9_-]*[.]js' /tmp/llg_jar.html; echo '  [远程] 若两者不一致，说明旧进程未退出，请检查 !REMOTE_PATH!/logs/console.log'"
     call :do_ssh_stdin "!ARCHIVE!" "!SSH_ONESHOT!"
     set "SCP_RC=!errorlevel!"
     del "!ARCHIVE!" >nul 2>&1

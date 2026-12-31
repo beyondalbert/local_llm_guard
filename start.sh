@@ -49,24 +49,50 @@ start() {
 }
 
 stop() {
-  if ! is_running; then
-    echo "[提示] 服务未在运行"
-    rm -f "$PID_FILE"
-    return 0
-  fi
-  PID="$(cat "$PID_FILE")"
-  echo "[停止] PID $PID"
-  kill "$PID" 2>/dev/null || true
-  for i in $(seq 1 30); do
-    kill -0 "$PID" 2>/dev/null || break
-    sleep 1
-  done
-  if kill -0 "$PID" 2>/dev/null; then
-    echo "[强制] 强制终止 PID $PID"
-    kill -9 "$PID" 2>/dev/null || true
+  local stopped=0
+  if is_running; then
+    PID="$(cat "$PID_FILE")"
+    echo "[停止] PID $PID"
+    kill "$PID" 2>/dev/null || true
+    for i in $(seq 1 30); do
+      kill -0 "$PID" 2>/dev/null || break
+      sleep 1
+    done
+    if kill -0 "$PID" 2>/dev/null; then
+      echo "[强制] 强制终止 PID $PID"
+      kill -9 "$PID" 2>/dev/null || true
+      sleep 1
+    fi
+    stopped=1
+  else
+    echo "[提示] PID 文件未指向运行中的进程"
   fi
   rm -f "$PID_FILE"
-  echo "[完成] 服务已停止"
+
+  # 兜底：按命令行匹配残留的 vllm-gateway.jar 进程（PID 文件丢失/错位时）
+  local leftovers
+  leftovers="$(pgrep -f "vllm-gateway\.jar" 2>/dev/null || true)"
+  if [ -n "$leftovers" ]; then
+    echo "[清理] 发现残留进程: $leftovers"
+    for p in $leftovers; do
+      kill "$p" 2>/dev/null || true
+    done
+    for i in $(seq 1 15); do
+      [ -z "$(pgrep -f "vllm-gateway\.jar" 2>/dev/null || true)" ] && break
+      sleep 1
+    done
+    for p in $(pgrep -f "vllm-gateway\.jar" 2>/dev/null || true); do
+      echo "[强制] 强制终止残留 PID $p"
+      kill -9 "$p" 2>/dev/null || true
+    done
+    stopped=1
+  fi
+
+  if [ "$stopped" = "1" ]; then
+    echo "[完成] 服务已停止"
+  else
+    echo "[提示] 服务未在运行"
+  fi
 }
 
 status() {
