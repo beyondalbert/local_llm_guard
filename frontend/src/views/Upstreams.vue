@@ -73,13 +73,53 @@
             </el-popover>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
+            <el-button size="small" :loading="speedLoadingId === row.id" @click="speedTestRow(row)">测速</el-button>
             <el-button size="small" @click="openEdit(row)">编辑</el-button>
             <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
+
+      <!-- 测速结果 -->
+      <div v-if="speedResult" class="speed-panel">
+        <div class="speed-head">
+          <span class="speed-title">测速结果 · {{ speedResult.name || speedResult.model }}</span>
+          <el-link :underline="false" @click="speedResult = null">关闭</el-link>
+        </div>
+        <div v-if="speedResult.error" class="speed-err">
+          <el-tag type="danger" size="small">不可用</el-tag>
+          <span>{{ speedResult.error }}</span>
+        </div>
+        <div v-else class="speed-grid">
+          <div class="speed-item">
+            <span class="speed-label">状态</span>
+            <el-tag type="success" size="small">联通</el-tag>
+          </div>
+          <div class="speed-item">
+            <span class="speed-label">测试模型</span>
+            <b>{{ speedResult.model }}</b>
+          </div>
+          <div class="speed-item">
+            <span class="speed-label">首字延迟 TTFT</span>
+            <b>{{ speedResult.ttftMs != null ? speedResult.ttftMs + ' ms' : '—' }}</b>
+          </div>
+          <div class="speed-item">
+            <span class="speed-label">总耗时</span>
+            <b>{{ speedResult.totalMs }} ms</b>
+          </div>
+          <div class="speed-item">
+            <span class="speed-label">生成 tokens</span>
+            <b>{{ speedResult.tokens }}</b>
+          </div>
+          <div class="speed-item">
+            <span class="speed-label">生成速度</span>
+            <b class="speed-tps">{{ speedResult.tokensPerSec }} tok/s</b>
+          </div>
+        </div>
+        <div v-if="speedResult.sample" class="speed-sample">输出示例：{{ speedResult.sample }}</div>
+      </div>
     </el-card>
 
     <el-dialog v-model="visible" :title="editingId ? '编辑上游' : '新增上游'" width="600px">
@@ -139,6 +179,25 @@
         </el-form-item>
         <el-form-item label="描述">
           <el-input v-model="form.description" type="textarea" :rows="2" placeholder="例如：4090 单机 / 内网 8×A100" />
+        </el-form-item>
+
+        <el-form-item label="联通测速">
+          <el-button :loading="testing" @click="speedTestForm">测试联通与速度</el-button>
+          <span class="hint" style="margin-left:8px">用当前填写的地址/Key 发一个极小流式请求，测首字延迟与 tok/s</span>
+          <div v-if="formSpeed" class="form-speed">
+            <template v-if="formSpeed.error">
+              <el-tag type="danger" size="small">不可用</el-tag>
+              <span class="speed-err-text">{{ formSpeed.error }}</span>
+            </template>
+            <template v-else>
+              <el-tag type="success" size="small">联通</el-tag>
+              <span class="form-speed-text">
+                模型 <b>{{ formSpeed.model }}</b> · TTFT <b>{{ formSpeed.ttftMs != null ? formSpeed.ttftMs + ' ms' : '—' }}</b>
+                · 总耗时 <b>{{ formSpeed.totalMs }} ms</b> · <b class="speed-tps">{{ formSpeed.tokensPerSec }} tok/s</b>
+                （{{ formSpeed.tokens }} tokens）
+              </span>
+            </template>
+          </div>
         </el-form-item>
 
         <el-divider content-position="left">
@@ -220,7 +279,52 @@ const visible = ref(false)
 const editingId = ref(null)
 const detecting = ref(false)
 const detectedModels = ref([])
+const speedLoadingId = ref(null)
+const speedResult = ref(null)
+const testing = ref(false)
+const formSpeed = ref(null)
 const form = reactive(emptyForm())
+
+// 对已保存上游测速
+async function speedTestRow(row) {
+  speedLoadingId.value = row.id
+  try {
+    const r = await request.post('/api/admin/upstreams/speedtest', { id: row.id })
+    speedResult.value = { name: row.name, ...(r.data || {}) }
+    if (r.data && r.data.error) {
+      ElMessage.warning('测速失败：' + r.data.error)
+    } else {
+      ElMessage.success(`联通 · ${r.data.tokensPerSec} tok/s`)
+    }
+  } finally {
+    speedLoadingId.value = null
+  }
+}
+
+// 对表单里正在填写的上游（未保存）测速
+async function speedTestForm() {
+  if (!form.baseUrl) {
+    ElMessage.warning('请先填写上游地址')
+    return
+  }
+  testing.value = true
+  formSpeed.value = null
+  try {
+    const r = await request.post('/api/admin/upstreams/speedtest', {
+      id: editingId.value,
+      baseUrl: form.baseUrl,
+      apiKey: form.apiKey || ''
+    })
+    formSpeed.value = r.data || {}
+    if (formSpeed.value.error) {
+      ElMessage.warning('测速失败：' + formSpeed.value.error)
+    } else {
+      ElMessage.success(`联通 · ${formSpeed.value.tokensPerSec} tok/s`)
+    }
+  } finally {
+    testing.value = false
+  }
+}
 
 // 当前模型规则（拆成数组，用于高亮已加入的 tag）
 const patternList = computed(() => (form.modelPatterns || '').split(',').map(s => s.trim()).filter(Boolean))
@@ -323,6 +427,7 @@ async function probeAll() {
 function openCreate() {
   editingId.value = null
   detectedModels.value = []
+  formSpeed.value = null
   Object.assign(form, emptyForm())
   visible.value = true
 }
@@ -330,6 +435,7 @@ function openCreate() {
 function openEdit(row) {
   editingId.value = row.id
   detectedModels.value = []
+  formSpeed.value = null
   Object.assign(form, {
     name: row.name,
     baseUrl: row.baseUrl,
@@ -424,4 +530,18 @@ onMounted(loadList)
 .model-tag { cursor: pointer; transition: transform .08s; }
 .model-tag:hover { transform: translateY(-1px); }
 .model-tag.is-added { background: #ecfdf5; border-color: #10b981; color: #065f46; }
+.speed-panel { margin-top: 14px; padding: 12px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; }
+.speed-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.speed-title { font-size: 13px; font-weight: 600; color: #0f172a; }
+.speed-err { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #b91c1c; }
+.speed-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 16px; }
+.speed-item { display: flex; flex-direction: column; gap: 2px; }
+.speed-label { font-size: 11px; color: #94a3b8; }
+.speed-item b { font-size: 14px; color: #0f172a; }
+.speed-tps { color: #059669 !important; }
+.speed-sample { margin-top: 10px; font-size: 12px; color: #64748b; line-height: 1.5; }
+.form-speed { margin-top: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.form-speed-text { font-size: 12px; color: #475569; }
+.speed-err-text { font-size: 12px; color: #b91c1c; }
+@media (max-width: 700px) { .speed-grid { grid-template-columns: repeat(2, 1fr); } }
 </style>

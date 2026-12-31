@@ -2,17 +2,23 @@ package com.vllm.gateway.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.vllm.gateway.entity.LlmUpstream;
 import com.vllm.gateway.repository.LlmUpstreamMapper;
 import com.vllm.gateway.util.TimeUtil;
+import com.vllm.gateway.util.TokenCountUtil;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -35,6 +41,9 @@ public class LlmUpstreamService {
 
     @Autowired
     private LlmUpstreamMapper mapper;
+
+    @Autowired
+    private TokenCountUtil tokenCountUtil;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -307,6 +316,133 @@ public class LlmUpstreamService {
         entry.put("models", ids);
         entry.put("modelObjects", modelObjects);
         return entry;
+    }
+
+    // ─────────────────────────── 联通与速度测试 ───────────────────────────
+
+    /**
+     * 测试上游联通性与生成速度：发一个极小的流式 chat 请求，
+     * 测首字延迟(TTFT)与生成速度(tok/s)。
+     *
+     * @param u      上游（已填好 baseUrl / apiKey）
+     * @param model  要测的模型名；为空时自动取该上游第一个模型
+     * @param prompt 测试提示词；为空用默认短句
+     * @param maxTokens 最多生成 token 数（默认 64）
+     */
+    public Map<String, Object> speedTest(LlmUpstream u, String model, String prompt, Integer maxTokens) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("reachable", false);
+        out.put("model", model);
+        out.put("ttftMs", null);
+        out.put("totalMs", null);
+        out.put("tokens", 0);
+        out.put("tokensPerSec", 0.0);
+        out.put("error", null);
+
+        // 未指定模型时自动探测
+        if (model == null || model.isBlank()) {
+            JsonNode models = fetchModels(u);
+            if (models != null && models.has("data") && models.get("data").size() > 0) {
+                model = models.get("data").get(0).path("id").asText(null);
+            }
+            if (model == null || model.isBlank()) {
+                out.put("error", "无法确定测试模型（上游未返回模型列表）");
+                return out;
+            }
+            out.put("model", model);
+        }
+
+        String text = (prompt == null || prompt.isBlank())
+                ? "请用一句话介绍你自己。" : prompt;
+        int maxTok = (maxTokens == null || maxTokens <= 0) ? 64 : maxTokens;
+
+        try {
+            ObjectNode body = objectMapper.createObjectNode();
+            body.put("model", model);
+            body.put("stream", true);
+            body.put("max_tokens", maxTok);
+            body.put("temperature", 0.0);
+            var messages = body.putArray("messages");
+            var msg = messages.addObject();
+            msg.put("role", "user");
+            msg.put("content", text);
+
+            HttpRequest.Builder rb = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl(u) + "/chat/completions"))
+                    .timeout(Duration.ofSeconds(120))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
+            String auth = authHeader(u, null);
+            if (auth != null && !auth.isBlank()) rb.header("Authorization", auth);
+
+            long t0 = System.currentTimeMillis();
+            HttpResponse<InputStream> resp = httpClient.send(rb.build(), HttpResponse.BodyHandlers.ofInputStream());
+            if (resp.statusCode() != 200) {
+                String err = new String(resp.body().readAllBytes(), StandardCharsets.UTF_8);
+                out.put("error", "HTTP " + resp.statusCode() + ": " + truncate(err, 200));
+                return out;
+            }
+
+            long ttft = -1;
+            long tFirst = -1;
+            long tLast = t0;
+            int tokens = 0;
+            StringBuilder gen = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.isEmpty() || !line.startsWith("data:")) continue;
+                    String data = line.substring(5).trim();
+                    if ("[DONE]".equals(data)) break;
+                    try {
+                        JsonNode chunk = objectMapper.readTree(data);
+                        JsonNode choices = chunk.get("choices");
+                        if (choices != null && choices.isArray() && !choices.isEmpty()) {
+                            JsonNode delta = choices.get(0).get("delta");
+                            if (delta != null) {
+                                JsonNode content = delta.get("content");
+                                if (content != null && content.isTextual() && !content.asText().isEmpty()) {
+                                    String piece = content.asText();
+                                    long now = System.currentTimeMillis();
+                                    if (tFirst < 0) {
+                                        tFirst = now;
+                                        ttft = now - t0;
+                                    }
+                                    tLast = now;
+                                    tokens += tokenCountUtil.count(piece);
+                                    gen.append(piece);
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) { }
+                }
+            }
+
+            long totalMs = System.currentTimeMillis() - t0;
+            out.put("reachable", true);
+            out.put("ttftMs", ttft < 0 ? null : ttft);
+            out.put("totalMs", totalMs);
+            out.put("tokens", tokens);
+            // 生成速度：从首字到最后一个 token 的速率（排除排队/预填充时间）
+            double genSec = (tFirst > 0 && tLast > tFirst) ? (tLast - tFirst) / 1000.0 : 0.0;
+            double tps = genSec > 0 ? tokens / genSec : (totalMs > 0 ? tokens / (totalMs / 1000.0) : 0.0);
+            out.put("tokensPerSec", round2(tps));
+            out.put("sample", truncate(gen.toString(), 120));
+        } catch (Exception e) {
+            out.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+        return out;
+    }
+
+    private String truncate(String s, int max) {
+        if (s == null) return null;
+        return s.length() <= max ? s : s.substring(0, max) + "...";
+    }
+
+    private double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
     }
 
     // ─────────────────────────── 管理台用的健康检查 ───────────────────────────

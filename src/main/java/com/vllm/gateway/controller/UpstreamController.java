@@ -94,6 +94,50 @@ public class UpstreamController {
         public Long id;
     }
 
+    /**
+     * 联通与速度测试。
+     * - 已保存上游：传 id（可覆盖 model/prompt/maxTokens）
+     * - 未保存（表单里刚填的）：传 baseUrl + 可选 apiKey
+     */
+    @PostMapping("/speedtest")
+    public R<Map<String, Object>> speedTest(@RequestBody SpeedTestBody body) {
+        if (body == null) {
+            return R.error(400, "参数不能为空");
+        }
+        LlmUpstream target = null;
+        if (body.id != null && body.id > 0) {
+            target = upstreamService.get(body.id);
+            if (target == null) {
+                return R.error(404, "上游不存在");
+            }
+            // 允许用表单里改过的地址/Key 临时覆盖（未保存测试）
+            if (body.baseUrl != null && !body.baseUrl.isBlank()) {
+                target.setBaseUrl(body.baseUrl.trim());
+            }
+            if (body.apiKey != null && !body.apiKey.isBlank()) {
+                target.setApiKey(body.apiKey);
+            }
+        } else {
+            if (body.baseUrl == null || body.baseUrl.isBlank()) {
+                return R.error(400, "请提供上游 id 或上游地址");
+            }
+            target = new LlmUpstream();
+            target.setBaseUrl(body.baseUrl.trim());
+            target.setApiKey(body.apiKey);
+        }
+        Map<String, Object> result = upstreamService.speedTest(target, body.model, body.prompt, body.maxTokens);
+        return R.ok(result);
+    }
+
+    public static class SpeedTestBody {
+        public Long id;
+        public String baseUrl;
+        public String apiKey;
+        public String model;
+        public String prompt;
+        public Integer maxTokens;
+    }
+
     @PostMapping
     public R<Map<String, Object>> create(@RequestBody LlmUpstream body) {
         if (invalid(body)) {
