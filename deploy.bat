@@ -95,18 +95,37 @@ if "!IS_REMOTE!"=="1" (
 echo ============================================
 echo.
 
-rem ---------- [1/5] 构建（每次部署都重新打包） ----------
-echo [1/5] 重新构建最新部署包（前端 + 后端）...
-echo ------------------------------------------------------------
-call "%ROOT%build.bat"
-if errorlevel 1 (
-    echo ------------------------------------------------------------
-    echo [错误] 构建失败，已中止部署。
-    exit /b 1
-)
-echo ------------------------------------------------------------
+rem ---------- [1/5] 校验 jar 是否比源码旧，旧则自动构建 ----------
+echo [1/5] 检查构建产物是否最新...
+set "JAR=%ROOT%target\vllm-gateway.jar"
+set "NEED_BUILD=0"
 
-if not exist "%ROOT%target\vllm-gateway.jar" (
+if not exist "%JAR%" (
+    set "NEED_BUILD=1"
+    echo   jar 不存在，需要构建。
+) else (
+    powershell -NoProfile -Command "$jar=(Get-Item '%JAR%').LastWriteTime; $src=(Get-ChildItem -Path '%ROOT%src\main\java','%ROOT%src\main\resources','%ROOT%frontend\src','%ROOT%frontend\index.html','%ROOT%pom.xml' -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime; if ($src -gt $jar) { exit 1 } else { exit 0 }"
+    if errorlevel 1 (
+        set "NEED_BUILD=1"
+        echo   源码比 jar 新，需要重新构建。
+    ) else (
+        for %%F in ("%JAR%") do echo   jar 已是最新（%%~tF），跳过构建。
+    )
+)
+
+if "!NEED_BUILD!"=="1" (
+    echo ------------------------------------------------------------
+    echo   开始构建（前端 + 后端）...
+    call "%ROOT%build.bat"
+    if errorlevel 1 (
+        echo ------------------------------------------------------------
+        echo [错误] 构建失败，已中止部署。
+        exit /b 1
+    )
+    echo ------------------------------------------------------------
+)
+
+if not exist "%JAR%" (
     echo [错误] 未找到 target\vllm-gateway.jar。
     exit /b 1
 )
