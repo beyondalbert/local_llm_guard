@@ -34,6 +34,22 @@ is_running() {
   [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
 }
 
+# 找出正在运行的网关 java 进程（排除自身及父 shell）
+find_java_procs() {
+  local self="$$"
+  local out=""
+  for p in $(pgrep -f "vllm-gateway\.jar" 2>/dev/null || true); do
+    [ "$p" = "$self" ] && continue
+    # 只保留真正的 java 进程
+    local comm
+    comm="$(ps -p "$p" -o comm= 2>/dev/null | tr -d ' ' || true)"
+    case "$comm" in
+      java|java.exe) out="$out $p" ;;
+    esac
+  done
+  echo "$out" | sed 's/^ *//'
+}
+
 start() {
   if is_running; then
     echo "[提示] 服务已在运行 (PID $(cat "$PID_FILE"))"
@@ -69,19 +85,20 @@ stop() {
   fi
   rm -f "$PID_FILE"
 
-  # 兜底：按命令行匹配残留的 vllm-gateway.jar 进程（PID 文件丢失/错位时）
+  # 兜底：按命令行匹配残留的 java 进程（PID 文件丢失/错位时）
+  # 注意：只匹配 java 进程，避免把包含 jar 路径字样的 shell 自身误杀
   local leftovers
-  leftovers="$(pgrep -f "vllm-gateway\.jar" 2>/dev/null || true)"
+  leftovers="$(find_java_procs)"
   if [ -n "$leftovers" ]; then
     echo "[清理] 发现残留进程: $leftovers"
     for p in $leftovers; do
       kill "$p" 2>/dev/null || true
     done
     for i in $(seq 1 15); do
-      [ -z "$(pgrep -f "vllm-gateway\.jar" 2>/dev/null || true)" ] && break
+      [ -z "$(find_java_procs)" ] && break
       sleep 1
     done
-    for p in $(pgrep -f "vllm-gateway\.jar" 2>/dev/null || true); do
+    for p in $(find_java_procs); do
       echo "[强制] 强制终止残留 PID $p"
       kill -9 "$p" 2>/dev/null || true
     done
