@@ -337,26 +337,37 @@ public class MonitorService {
                     try { Thread.sleep(intervalMs); } catch (InterruptedException ignored) { }
                 }
                 for (String line : runGpuQuery(nvidiaSmi)) {
-                    String[] parts = line.split(",");
-                    if (parts.length < 7) continue;
+                    String[] parts = line.split(",", -1);
+                    if (parts.length < 6) continue;
                     String name = parts[0].trim();
                     Map<String, Object> acc = index.computeIfAbsent(name, k -> new LinkedHashMap<>());
+                    acc.put("name", name);
                     if (!acc.containsKey("temperature")) acc.put("temperature", parseLong(parts, 1));
                     acc.put("memTotal", parseBytesFromMB(parseLong(parts, 3)));
                     acc.put("memUsed", parseBytesFromMB(parseLong(parts, 4)));
                     acc.put("memFree", parseBytesFromMB(parseLong(parts, 5)));
-                    acc.put("powerDraw", round(parseLong(parts, 6) / 1000.0)); // mW -> W
-                    if (acc.get("powerLimit") == null) acc.put("powerLimit", round(parseLong(parts, 7) / 1000.0));
-                    long smMHz = parseLong(parts, 8);
-                    Long prevClock = (Long) acc.get("clockSmMHz");
-                    if (prevClock == null || smMHz > prevClock) acc.put("clockSmMHz", smMHz);
-                    // throttle reason
-                    String reason = parts.length > 9 ? parts[9].trim() : "";
-                    if ("Active".equalsIgnoreCase(reason)) acc.put("throttled", true);
-                    else if (acc.get("throttled") == null) acc.put("throttled", false);
                     long util = parseLong(parts, 2);
                     perGpuUtils.computeIfAbsent(name, k -> new ArrayList<>()).add(util);
                 }
+            }
+
+            // 可选字段（功耗/SM 频率）：GB10 等 SoC 可能不支持，失败不影响主流程
+            List<String> extra = runGpuQueryExtra(nvidiaSmi);
+            List<String> throttle = runGpuQueryThrottle(nvidiaSmi);
+            int gi = 0;
+            for (Map<String, Object> acc : index.values()) {
+                if (gi < extra.size()) {
+                    String[] ep = extra.get(gi).split(",", -1);
+                    if (ep.length > 0 && !isBlankOrNA(ep[0])) acc.put("powerDraw", parseDouble(ep[0]));
+                    if (ep.length > 1 && !isBlankOrNA(ep[1])) acc.put("powerLimit", parseDouble(ep[1]));
+                    if (ep.length > 2 && !isBlankOrNA(ep[2])) acc.put("clockSmMHz", parseLong(ep[2]));
+                }
+                if (gi < throttle.size()) {
+                    acc.put("throttled", isThrottled(throttle.get(gi)));
+                } else if (!acc.containsKey("throttled")) {
+                    acc.put("throttled", false);
+                }
+                gi++;
             }
 
             for (Map<String, Object> acc : index.values()) {
@@ -416,12 +427,57 @@ public class MonitorService {
     }
 
     private List<String> runGpuQuery(String nvidiaSmi) throws Exception {
+        // 基础字段：几乎所有型号/驱动都支持
         List<String> cmd = new ArrayList<>();
         cmd.add(nvidiaSmi);
-        cmd.add("--query-gpu=name,temperature.gpu,utilization.gpu,memory.total,memory.used,memory.free,"
-                + "power.draw,power.limit,clocks.sm,clocks_event_reasons.sm");
+        cmd.add("--query-gpu=name,temperature.gpu,utilization.gpu,memory.total,memory.used,memory.free");
         cmd.add("--format=csv,noheader,nounits");
         return runProcess(cmd);
+    }
+
+    /** 可选字段（功耗/SM 频率）：GB10 等 SoC 可能不支持，失败返回空。 */
+    private List<String> runGpuQueryExtra(String nvidiaSmi) {
+        try {
+            List<String> cmd = new ArrayList<>();
+            cmd.add(nvidiaSmi);
+            cmd.add("--query-gpu=power.draw,power.limit,clocks.sm");
+            cmd.add("--format=csv,noheader,nounits");
+            return runProcess(cmd);
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** 节流状态：字段名随驱动版本不同，逐个尝试。 */
+    private List<String> runGpuQueryThrottle(String nvidiaSmi) {
+        for (String field : new String[] { "clocks_event_reasons.active", "clocks_throttle_reasons.active" }) {
+            try {
+                List<String> cmd = new ArrayList<>();
+                cmd.add(nvidiaSmi);
+                cmd.add("--query-gpu=" + field);
+                cmd.add("--format=csv,noheader");
+                List<String> out = runProcess(cmd);
+                if (!out.isEmpty()) return out;
+            } catch (Exception ignored) { }
+        }
+        return new ArrayList<>();
+    }
+
+    /** 值是否为空或 N/A。 */
+    private boolean isBlankOrNA(String s) {
+        if (s == null) return true;
+        String t = s.trim();
+        return t.isEmpty() || t.equalsIgnoreCase("[N/A]") || t.equalsIgnoreCase("N/A")
+                || t.equalsIgnoreCase("[Not Supported]");
+    }
+
+    /** 解析节流值：仅明确 Active 时返回 true。 */
+    private boolean isThrottled(String s) {
+        if (s == null) return false;
+        String lower = s.trim().toLowerCase();
+        if (lower.startsWith("not")) return false;
+        return lower.equals("active") || lower.startsWith("active")
+                || (lower.startsWith("0x") && !lower.equals("0x0000000000000000"));
     }
 
     private List<String> runProcess(List<String> cmd) throws Exception {
@@ -452,7 +508,12 @@ public class MonitorService {
         if (exe == null) {
             for (String p : new String[] {
                     "C:/Windows/System32/nvidia-smi.exe",
-                    "C:/Program Files/NVIDIA Corporation/NVSMI/nvidia-smi.exe" }) {
+                    "C:/Program Files/NVIDIA Corporation/NVSMI/nvidia-smi.exe",
+                    "/usr/bin/nvidia-smi",
+                    "/usr/local/bin/nvidia-smi",
+                    "/usr/local/nvidia/bin/nvidia-smi",
+                    "/usr/lib/wsl/lib/nvidia-smi",
+                    "/opt/nvidia/bin/nvidia-smi" }) {
                 if (new File(p).exists()) return p;
             }
         }
@@ -463,6 +524,24 @@ public class MonitorService {
         if (parts == null || parts.length <= idx) return 0;
         try {
             return Long.parseLong(parts[idx].trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private long parseLong(String s) {
+        if (s == null) return 0;
+        try {
+            return (long) Double.parseDouble(s.trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private double parseDouble(String s) {
+        if (s == null) return 0;
+        try {
+            return Double.parseDouble(s.trim());
         } catch (Exception e) {
             return 0;
         }
