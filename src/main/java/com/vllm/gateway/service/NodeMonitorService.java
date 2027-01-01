@@ -185,19 +185,19 @@ public class NodeMonitorService {
             cfg.put("StrictHostKeyChecking", "no");
             cfg.put("PreferredAuthentications", "password,keyboard-interactive");
             session.setConfig(cfg);
-            session.setTimeout(8000);
-            session.connect(8000);
+            session.setTimeout(5000);
+            session.connect(5000);
 
             channel = (ChannelExec) session.openChannel("exec");
             // 用 bash -s 从 stdin 读脚本，避免引号转义问题
             channel.setCommand("bash -s");
             channel.setInputStream(new java.io.ByteArrayInputStream(script().getBytes(StandardCharsets.UTF_8)));
             InputStream in = channel.getInputStream();
-            channel.connect(8000);
+            channel.connect(5000);
 
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
-            long deadline = System.currentTimeMillis() + 15000;
+            long deadline = System.currentTimeMillis() + 12000;
             while (true) {
                 while (in.available() > 0) {
                     int r = in.read(buf);
@@ -327,21 +327,30 @@ public class NodeMonitorService {
                     break;
                 }
                 case "gpu": {
-                    String[] p = line.split("\\|");
+                    String[] p = line.split("\\|", -1);
                     if (p.length >= 6) {
                         Map<String, Object> g = new LinkedHashMap<>();
                         g.put("available", true);
                         g.put("name", p[0].trim());
                         g.put("temperature", parseLong(p[1]));
                         g.put("utilization", parseLong(p[2]));
-                        g.put("memTotal", parseLong(p[3]) * 1024L * 1024L);
-                        g.put("memUsed", parseLong(p[4]) * 1024L * 1024L);
-                        g.put("memFree", parseLong(p[5]) * 1024L * 1024L);
-                        if (p.length > 6) g.put("powerDraw", parseDouble(p[6]));
-                        if (p.length > 7) g.put("powerLimit", parseDouble(p[7]));
-                        if (p.length > 8) g.put("clockSmMHz", parseLong(p[8]));
-                        if (p.length > 9) g.put("throttled", p[9].toLowerCase().contains("active"));
-                        long mt = parseLong(p[3]), mu = parseLong(p[4]);
+                        long mt = parseLong(p[3]), mu = parseLong(p[4]), mf = parseLong(p[5]);
+                        g.put("memTotal", mt * 1024L * 1024L);
+                        g.put("memUsed", mu * 1024L * 1024L);
+                        g.put("memFree", mf * 1024L * 1024L);
+                        // 可选字段：GB10 等 SoC 可能不支持（空串或 [N/A]）
+                        if (p.length > 6 && !isBlankOrNA(p[6])) g.put("powerDraw", parseDouble(p[6]));
+                        if (p.length > 7 && !isBlankOrNA(p[7])) g.put("powerLimit", parseDouble(p[7]));
+                        if (p.length > 8 && !isBlankOrNA(p[8])) g.put("clockSmMHz", parseLong(p[8]));
+                        if (p.length > 9) {
+                            // nvidia-smi 输出形如 "Not Active" / "Active" / "0x0000000000000004"
+                            String th = p[9] == null ? "" : p[9].trim();
+                            String lower = th.toLowerCase();
+                            // 仅当明确为 Active（非 Not Active）时视为节流
+                            boolean active = lower.equals("active") || lower.startsWith("active")
+                                    || (lower.startsWith("0x") && !lower.equals("0x0000000000000000"));
+                            g.put("throttled", active);
+                        }
                         g.put("memUsagePercent", mt == 0 ? 0 : round(mu / (double) mt * 100));
                         gpus.add(g);
                     }
@@ -453,6 +462,13 @@ public class NodeMonitorService {
     private String val(String line) {
         int i = line.indexOf('=');
         return i < 0 ? "" : line.substring(i + 1).trim();
+    }
+
+    private boolean isBlankOrNA(String s) {
+        if (s == null) return true;
+        String t = s.trim();
+        return t.isEmpty() || t.equalsIgnoreCase("[N/A]") || t.equalsIgnoreCase("N/A")
+                || t.equalsIgnoreCase("[Not Supported]");
     }
 
     private long parseLong(String s) {

@@ -36,6 +36,14 @@
           <span class="node-dot" :class="n.online === false ? 'off' : (n.online === null ? 'unknown' : 'online')"></span>
           <span class="node-name">{{ n.name }}</span>
           <span class="node-host">{{ n.host }}</span>
+          <el-button
+            class="node-refresh"
+            size="small"
+            text
+            :loading="refreshingId === n.id"
+            title="刷新此节点"
+            @click.stop="refreshOne(n)"
+          >↻</el-button>
         </div>
         <div v-if="n.online === false" class="node-err" :title="n.error">{{ n.error || '采集失败' }}</div>
         <div v-else-if="n.metrics" class="node-body">
@@ -43,7 +51,7 @@
           <div class="node-metric"><span>内存</span><b>{{ percent(n.metrics.memory?.usagePercent) }}%</b></div>
           <div class="node-metric"><span>GPU</span><b>{{ nodeGpu(n) }}</b></div>
         </div>
-        <div v-else class="node-err muted">尚未采集，点「刷新全部」</div>
+        <div v-else class="node-err muted">尚未采集，点「刷新」</div>
       </div>
 
       <!-- 添加入口卡片 -->
@@ -249,8 +257,9 @@
             <el-tag v-else type="info" size="small">未采集</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150">
+        <el-table-column label="操作" width="210">
           <template #default="{ row }">
+            <el-button size="small" :loading="refreshingId === row.id" @click="refreshOne(row)">刷新</el-button>
             <el-button size="small" @click="editNode(row)">编辑</el-button>
             <el-button size="small" type="danger" @click="removeNode(row)">删除</el-button>
           </template>
@@ -313,6 +322,7 @@ import * as echarts from 'echarts'
 
 const loading = ref(false)
 const refreshing = ref(false)
+const refreshingId = ref(null)
 const lastUpdate = ref('')
 const detail = reactive({})
 
@@ -396,14 +406,37 @@ async function refreshAll() {
   try {
     const r = await request.post('/api/admin/nodes/refresh')
     nodes.value = r.data || []
-    const fail = nodes.value.filter(n => n.online === false).length
-    if (fail > 0) ElMessage.warning(`刷新完成，${fail} 个节点采集失败`)
-    else ElMessage.success('刷新完成')
-    // 刷新后同步本机快照
+    const failed = nodes.value.filter(n => n.online === false)
+    if (failed.length > 0) {
+      const first = failed[0]
+      ElMessage.warning(`刷新完成，${failed.length} 个节点采集失败：${first.name} - ${first.error || '未知错误'}`)
+    } else if (nodes.value.length === 0) {
+      ElMessage.info('尚未添加任何设备，请先点「+ 添加设备」')
+    } else {
+      ElMessage.success(`刷新完成，共 ${nodes.value.length} 个节点`)
+    }
     await loadLocal()
     if (selectedNode.value !== 'local') applyNodeDetail(selectedNode.value)
   } finally {
     refreshing.value = false
+  }
+}
+
+/** 刷新单个节点。 */
+async function refreshOne(n) {
+  refreshingId.value = n.id
+  try {
+    const r = await request.post(`/api/admin/nodes/refresh?id=${n.id}`)
+    nodes.value = r.data || []
+    const cur = nodes.value.find(x => x.id === n.id)
+    if (cur && cur.online === false) {
+      ElMessage.warning(`${cur.name} 采集失败：${cur.error || '未知错误'}`)
+    } else if (cur) {
+      ElMessage.success(`${cur.name} 刷新成功`)
+    }
+    if (selectedNode.value === n.id) applyNodeDetail(n.id)
+  } finally {
+    refreshingId.value = null
   }
 }
 
@@ -659,6 +692,8 @@ onBeforeUnmount(() => {
 .node-dot.unknown { background: #cbd5e1; }
 .node-name { font-size: 13px; font-weight: 600; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-host { font-size: 11px; color: #94a3b8; margin-left: auto; }
+.node-refresh { padding: 2px 4px !important; min-width: 22px; font-size: 13px; color: #64748b; margin-left: 4px; }
+.node-refresh:hover { color: #3b82f6; }
 .node-body { display: flex; gap: 14px; }
 .node-metric { display: flex; flex-direction: column; }
 .node-metric span { font-size: 11px; color: #94a3b8; }
